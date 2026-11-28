@@ -4,6 +4,11 @@
 
 ## 安装
 
+## 从 GitHub 安装
+```
+https://github.com/arimrs/monitor-theme-hello-world
+```
+
 在 Hub 的「主题」页上传 正式 Release 中的 `theme.tar.gz`，然后启用 **Hello World**。也可以直接解压到 Hub 的主题目录。使用默认安装路径时，可执行以下命令。
 
 ```bash
@@ -11,13 +16,12 @@ mkdir -p /opt/monitor/data/themes/hello-world
 tar -xzf theme.tar.gz -C /opt/monitor/data/themes/hello-world
 ```
 
-主题目录下应有 `theme.json`、`preview.png` 和 `dist/`。如使用反向代理，请转发 WebSocket，并放行 `/`、`/lg`、`/node/*`、`/api/*`、`/assets/*`、`/backgrounds/*`、`/favicon.svg` 和 `/apple-touch-icon.png`。Hub 继续提供 `/admin`。主题路由如下。
+主题目录下应有 `theme.json`、`preview.png` 和 `dist/`。如使用反向代理，请转发 WebSocket，并放行 `/`、`/node/*`、`/api/*`、`/assets/*`、`/backgrounds/*`、`/favicon.svg` 和 `/apple-touch-icon.png`。Hub 继续提供 `/admin`。主题路由如下。
 
 | 路径 | 内容 |
 | --- | --- |
 | `/` | 地球内拓扑与互联矩阵、舰队总览、节点列表、三网回程 |
 | `/node/:id` | 节点配置摘要、续费、实时资源及历史、回程与链路 |
-| `/lg`、`/lg?node=:id`、`/node/:id?view=ping` | Looking Glass、Hub 探测历史、双向链路、访客 HTTP 测速与外部 LG |
 
 ## 拓扑与节点工具
 
