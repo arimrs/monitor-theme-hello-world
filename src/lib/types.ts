@@ -31,6 +31,8 @@ export type Config = {
   routeHopsJson: string
   cityRulesText: string
   showFinanceBar: boolean
+  publicShowFinance: boolean
+  publicShowExpiry: boolean
   baseCurrency: string
   exchangeRatesJson: string
   nodeMetaJson: string
@@ -44,6 +46,7 @@ export type Config = {
   alertContent: string
   footerText: string
 }
+export type BillingVisibility = { canShowFinance: boolean; canShowExpiry: boolean }
 export type Metrics = Partial<
   Record<
     | 'cpu'

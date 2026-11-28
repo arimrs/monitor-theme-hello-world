@@ -1,5 +1,5 @@
 import { loadEarthRelief } from '../lib/earth-relief'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Crosshair, Minus, Pin, Plus, RotateCcw, X, ArrowUpRight, LocateFixed } from 'lucide-react'
 import {
   asnFor,
@@ -10,8 +10,8 @@ import {
   lossText,
   type MeshLink,
 } from '../lib/mesh'
-import { cityRules, withPopCodes, greatCircle, nodeGeo, unit } from '../lib/geo'
-import { dragDeltaToViewDelta, hitArc, renderGlobe, type Beacon, type GlobeData } from '../lib/globe-renderer'
+import { cityRules, formatGeoLocation, withPopCodes, greatCircle, nodeGeo, unit } from '../lib/geo'
+import { clampGlobeZoom, dragDeltaToViewDelta, hitArc, renderGlobe, wheelZoomFactor, type Beacon, type GlobeData } from '../lib/globe-renderer'
 import { flag } from '../lib/protocol'
 import type { RouteTrace } from '../lib/routing'
 import type { Config, Id, MetaMap, Node } from '../lib/types'
@@ -36,7 +36,13 @@ type Props = {
   onNode: (id: Id) => void
 }
 type Hit = { x: number; y: number; beacon?: Beacon; arc?: MeshLink }
+type Point = { x: number; y: number }
 const initialView = { lon: 43, lat: 34, zoom: 1 }
+const pointOf = (event: PointerEvent<HTMLCanvasElement>): Point => ({ x: event.clientX, y: event.clientY })
+const pointerDistance = (pointers: Map<number, Point>) => {
+  const [first, second] = pointers.values()
+  return Math.max(1, Math.hypot(first.x - second.x, first.y - second.y))
+}
 
 export function GlobeCanvas({
   nodes,
@@ -60,6 +66,8 @@ export function GlobeCanvas({
   const position = useRef({ ...initialView })
   const velocity = useRef({ lon: 0, lat: 0 })
   const cameraTarget = useRef<{ lon: number; lat: number; zoom: number } | null>(null)
+  const pointers = useRef(new Map<number, Point>())
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null)
   const interaction = useRef<{
     pointer: number
     x: number
@@ -69,6 +77,16 @@ export function GlobeCanvas({
     time: number
     moved: boolean
   } | null>(null)
+  const flyTo = useCallback((next: Partial<typeof initialView>) => {
+    velocity.current = { lon: 0, lat: 0 }
+    const base = cameraTarget.current ?? position.current
+    cameraTarget.current = {
+      lon: next.lon ?? base.lon,
+      lat: Math.max(-82, Math.min(82, next.lat ?? base.lat)),
+      zoom: clampGlobeZoom(next.zoom ?? base.zoom),
+    }
+    resumeCanvas.current()
+  }, [])
   const hits = useRef<ReturnType<typeof renderGlobe>>({ beacons: [], arcs: [] })
   const [focusId, setFocus] = useState<string>()
   const [hover, setHover] = useState<Hit>()
@@ -141,6 +159,7 @@ export function GlobeCanvas({
     accent: string
     focus?: string
     hover?: string
+    pointerHover?: boolean
   }>({
     matrix,
     data: { beacons, links: arcData, routes, texture },
@@ -156,6 +175,7 @@ export function GlobeCanvas({
     accent,
     focus,
     hover: activePair ?? hover?.arc?.key,
+    pointerHover: !!hover,
     detailed: viewMode !== 'full',
   }
 
@@ -201,7 +221,7 @@ export function GlobeCanvas({
       const flat = prefs.globeMode === 'raster-flat'
       let cameraAnimating = false
 
-      if (interaction.current) {
+      if (pointers.current.size) {
         cameraAnimating = true
       } else if (target) {
         if (quiet.matches) {
@@ -242,8 +262,8 @@ export function GlobeCanvas({
           if (Math.abs(vel.lon) <= 0.15) vel.lon = 0
           if (Math.abs(vel.lat) <= 0.15) vel.lat = 0
           cameraAnimating = Math.abs(vel.lon) > 0 || Math.abs(vel.lat) > 0
-        } else if (!quiet.matches && !hover && !flat && prefs.globeAutoRotate && !focus) {
-          view.lon += dt * 2.1
+        } else if (!quiet.matches && !current.pointerHover && !flat && prefs.globeAutoRotate) {
+          view.lon += dt * 9.0
           cameraAnimating = true
         }
       }
@@ -297,28 +317,26 @@ export function GlobeCanvas({
       resume()
     }
     document.addEventListener('visibilitychange', onVisible)
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      if (pointers.current.size) return
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
+      const base = cameraTarget.current ?? position.current
+      flyTo({ zoom: base.zoom * wheelZoomFactor(event.deltaY * unit) })
+    }
+    element.addEventListener('wheel', onWheel, { passive: false })
     resume()
     return () => {
       size.disconnect()
       intersection.disconnect()
       document.removeEventListener('visibilitychange', onVisible)
+      element.removeEventListener('wheel', onWheel)
       cancelAnimationFrame(raf)
     }
-  }, [])
+  }, [flyTo])
   useEffect(() => {
     resumeCanvas.current()
   }, [matrix])
-
-  const flyTo = (next: Partial<{ lon: number; lat: number; zoom: number }>) => {
-    velocity.current = { lon: 0, lat: 0 }
-    const base = cameraTarget.current ?? position.current
-    cameraTarget.current = {
-      lon: next.lon ?? base.lon,
-      lat: Math.max(-82, Math.min(82, next.lat ?? base.lat)),
-      zoom: Math.max(0.68, Math.min(2.5, next.zoom ?? base.zoom)),
-    }
-    resumeCanvas.current()
-  }
 
   const reset = () => {
     flyTo(config.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView })
@@ -402,31 +420,45 @@ export function GlobeCanvas({
       setHover(undefined)
     }
   }
+  const startDrag = (pointer: number, { x, y }: Point, moved = false) => {
+    interaction.current = {
+      pointer, x, y, startX: x, startY: y,
+      time: performance.now(),
+      moved,
+    }
+  }
   const begin = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (interaction.current || event.button !== 0) return
+    const active = pointers.current
+    if (event.button !== 0 || active.size >= 2) return
     event.currentTarget.setPointerCapture(event.pointerId)
     cameraTarget.current = null
     velocity.current = { lon: 0, lat: 0 }
-    interaction.current = {
-      pointer: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      startX: event.clientX,
-      startY: event.clientY,
-      time: performance.now(),
-      moved: false,
+    const point = pointOf(event)
+    active.set(event.pointerId, point)
+    if (active.size === 2) {
+      interaction.current = null
+      pinch.current = { distance: pointerDistance(active), zoom: position.current.zoom }
+    } else {
+      startDrag(event.pointerId, point)
     }
     event.currentTarget.style.cursor = 'grabbing'
     setHover(undefined)
     resumeCanvas.current()
   }
   const move = (event: PointerEvent<HTMLCanvasElement>) => {
-    const drag = interaction.current
-    if (!drag) {
-      setHover(lookup(event))
+    const active = pointers.current
+    if (!active.has(event.pointerId)) {
+      if (!active.size && event.pointerType !== 'touch') setHover(lookup(event))
       return
     }
-    if (drag.pointer !== event.pointerId) return
+    active.set(event.pointerId, pointOf(event))
+    if (pinch.current) {
+      position.current.zoom = clampGlobeZoom(pinch.current.zoom * (pointerDistance(active) / pinch.current.distance))
+      resumeCanvas.current()
+      return
+    }
+    const drag = interaction.current
+    if (!drag || drag.pointer !== event.pointerId) return
     const now = performance.now()
     const dt = Math.max(0.004, Math.min(0.08, (now - drag.time) / 1000))
     const x = event.clientX - drag.x,
@@ -451,11 +483,19 @@ export function GlobeCanvas({
     resumeCanvas.current()
   }
   const end = (event: PointerEvent<HTMLCanvasElement>) => {
+    const active = pointers.current
+    if (!active.delete(event.pointerId)) return
+    if (pinch.current) {
+      pinch.current = null
+      const remaining = active.entries().next().value
+      if (remaining) startDrag(remaining[0], remaining[1], true)
+      return
+    }
     const drag = interaction.current
     if (!drag || drag.pointer !== event.pointerId) return
     interaction.current = null
     event.currentTarget.style.cursor = ''
-    if (performance.now() - drag.time > 85) {
+    if (event.type !== 'pointerup' || performance.now() - drag.time > 85) {
       velocity.current = { lon: 0, lat: 0 }
     }
     if (event.type !== 'pointerup' || drag.moved) return
@@ -555,7 +595,15 @@ export function GlobeCanvas({
                   aria-label="自动旋转"
                   disabled={flat}
                   aria-pressed={config.globeAutoRotate}
-                  onClick={() => onChange({ globeAutoRotate: !config.globeAutoRotate })}
+                  onClick={() => {
+                    if (!config.globeAutoRotate) {
+                      selectNode('', false)
+                      cameraTarget.current = null
+                      velocity.current = { lon: 0, lat: 0 }
+                      resumeCanvas.current()
+                    }
+                    onChange({ globeAutoRotate: !config.globeAutoRotate })
+                  }}
                 >
                   <RotateCcw size={15} />
                 </button>
@@ -652,12 +700,13 @@ export function GlobeCanvas({
             <div
               className="hud globe-tooltip"
               style={{
-                left: Math.max(6, Math.min(hover.x + 14, (viewport.current?.clientWidth ?? 420) - 155)),
+                left: Math.max(6, Math.min(hover.x + 14, (viewport.current?.clientWidth ?? 420) - 206)),
                 top: Math.max(55, hover.y - 49),
               }}
             >
-              {hover.beacon.node.name}
-              {config.showAsnLabels && <small>{hover.beacon.asn || 'ASN 未知'}</small>}
+              <strong className="geo-label">{flag(hover.beacon.node.country)} {hover.beacon.node.name}</strong>
+              <small className="geo-label">{formatGeoLocation(hover.beacon.geo.city, hover.beacon.node.country)}</small>
+              <small>{hover.beacon.pop}{config.showAsnLabels && ` · ${hover.beacon.asn || 'ASN 未知'}`}</small>
             </div>
           )}
         </>

@@ -168,7 +168,7 @@ test('geo rule order prioritizes explicit coordinates, then rules, then real cap
   assert.equal(rules.length, 1)
   assert.deepEqual(nodeGeo(a, undefined, rules), { city: '自定义', lat: 35.6, lng: 139.5 })
   assert.deepEqual(nodeGeo(a, { city: 'Override', lat: 0, lng: 0 }, rules), { city: 'Override', lat: 0, lng: 0 })
-  assert.equal(nodeGeo({ ...a, name: 'random', country: 'GB' }, undefined, [])?.city, '伦敦')
+  assert.equal(nodeGeo({ ...a, name: 'random', country: 'GB' }, undefined, [])?.city, 'London')
   assert.equal(nodeGeo({ ...a, name: 'random', country: 'XX' }, undefined, []), undefined)
   assert.deepEqual(readMeta('{"1":{"lat":999,"price":-15,"city":"巴黎","ip":"1.1.1.1","routes":{"ct":"163"}}}'), {
     '1': { city: '巴黎', routes: { ct: '163' } },
@@ -284,17 +284,17 @@ test('undirected means, availability and minimum spanning forest use both direct
   assert.equal(meshStats([], 1).availability, null)
 })
 
-test('live fleet POP and ASN hints cover all nine nodes, including co-located Dutch peers', () => {
+test('POP and provider ASN hints cover nine sample nodes, including co-located Dutch peers', () => {
   const rows = [
-    ['BandWagon Host NL', 'NL', 'AMS1', 'AS25820'],
-    ['qde', 'NL', 'AMS2', 'AS49981'],
-    ['Quicksrv nl', 'NL', 'AMS3', 'AS49544'],
-    ['RackNerd CA', 'CA', 'YYZ', 'AS36352'],
-    ['LIGHTLAYER', 'US', 'SJC', 'AS139317'],
-    ['interserver', 'US', 'EWR', 'AS19318'],
-    ['Cloudleadinn', 'GB', 'LON', 'AS202425'],
-    ['GreenCloud JP', 'JP', 'TYO', 'AS139341'],
-    ['Datawave SG', 'SG', 'SIN', 'AS138997'],
+    ['Demo BandWagon NL', 'NL', 'AMS1', 'AS25820'],
+    ['Demo Worldstream NL', 'NL', 'AMS2', 'AS49981'],
+    ['Demo Quicksrv NL', 'NL', 'AMS3', 'AS49544'],
+    ['Demo RackNerd CA', 'CA', 'YYZ', 'AS36352'],
+    ['Demo LightLayer US', 'US', 'SJC', 'AS139317'],
+    ['Demo InterServer US', 'US', 'EWR', 'AS19318'],
+    ['Demo Cloudleadinn GB', 'GB', 'LON', 'AS202425'],
+    ['Demo GreenCloud JP', 'JP', 'TYO', 'AS139341'],
+    ['Demo Datawave SG', 'SG', 'SIN', 'AS138997'],
   ]
   const located = rows.map(([name, country], id) => {
     const node = { ...a, id, name, country }

@@ -73,7 +73,7 @@ test('fleet RTTs matching a two-leg route favor the corresponding transit corrid
   const withBothLegs = computeRouteTrace(main, [main, leg1, leg2], {}, {})
   assert.ok(inferred?.corridorName.startsWith('欧亚'))
   assert.ok(withBothLegs && withBothLegs.corridorName.startsWith('欧美'))
-  assert.ok(withBothLegs.hops.some((hop) => hop.city === '纽约' && !hop.isEndpoint))
+  assert.ok(withBothLegs.hops.some((hop) => hop.city === 'New York' && !hop.isEndpoint))
 })
 
 test('valid measured hops override inference and take priority over legacy directional keys', () => {

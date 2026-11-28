@@ -1,4 +1,4 @@
-import { cityRules, nodeGeo, validCoords } from './geo'
+import { cityNameEn, cityRules, nodeGeo, validCoords } from './geo'
 import { asnFor, type MeshLink } from './mesh'
 import { finite, str } from './protocol'
 import type { Geo, MetaMap, Node } from './types'
@@ -47,22 +47,22 @@ export type CustomHopInput = {
 type Hub = { code: string; city: string; country: string; lat: number; lng: number; ixp: string }
 
 const HUBS: Record<string, Hub> = {
-  AMS: { code: 'AMS', city: '阿姆斯特丹', country: 'NL', lat: 52.3676, lng: 4.9041, ixp: 'AMS-IX' },
-  FRA: { code: 'FRA', city: '法兰克福', country: 'DE', lat: 50.1109, lng: 8.6821, ixp: 'DE-CIX' },
-  LON: { code: 'LON', city: '伦敦', country: 'GB', lat: 51.5072, lng: -0.1276, ixp: 'LINX' },
-  MRS: { code: 'MRS', city: '马赛', country: 'FR', lat: 43.2965, lng: 5.3698, ixp: 'MRS 海缆登陆站' },
-  DXB: { code: 'DXB', city: '迪拜', country: 'AE', lat: 25.2048, lng: 55.2708, ixp: '海缆中东枢纽' },
-  BOM: { code: 'BOM', city: '孟买', country: 'IN', lat: 19.076, lng: 72.8777, ixp: '孟买海缆站' },
-  SIN: { code: 'SIN', city: '新加坡', country: 'SG', lat: 1.3521, lng: 103.8198, ixp: 'Equinix SG / SGIX' },
-  HKG: { code: 'HKG', city: '香港', country: 'HK', lat: 22.3193, lng: 114.1694, ixp: 'HKIX' },
-  TYO: { code: 'TYO', city: '东京', country: 'JP', lat: 35.6762, lng: 139.6503, ixp: 'JPIX / BBIX' },
-  EWR: { code: 'EWR', city: '纽约', country: 'US', lat: 40.7128, lng: -74.006, ixp: 'NYIIX / Equinix NY' },
-  IAD: { code: 'IAD', city: '阿什本', country: 'US', lat: 39.0438, lng: -77.4874, ixp: 'Equinix DC' },
-  YYZ: { code: 'YYZ', city: '多伦多', country: 'CA', lat: 43.6532, lng: -79.3832, ixp: 'TorIX' },
-  ORD: { code: 'ORD', city: '芝加哥', country: 'US', lat: 41.8781, lng: -87.6298, ixp: 'Equinix CH' },
-  SJC: { code: 'SJC', city: '圣何塞', country: 'US', lat: 37.3382, lng: -121.8863, ixp: 'Equinix SV' },
-  LAX: { code: 'LAX', city: '洛杉矶', country: 'US', lat: 34.0522, lng: -118.2437, ixp: 'Any2West' },
-  SEA: { code: 'SEA', city: '西雅图', country: 'US', lat: 47.6062, lng: -122.3321, ixp: 'SIX' },
+  AMS: { code: 'AMS', city: 'Amsterdam', country: 'NL', lat: 52.3676, lng: 4.9041, ixp: 'AMS-IX' },
+  FRA: { code: 'FRA', city: 'Frankfurt', country: 'DE', lat: 50.1109, lng: 8.6821, ixp: 'DE-CIX' },
+  LON: { code: 'LON', city: 'London', country: 'GB', lat: 51.5072, lng: -0.1276, ixp: 'LINX' },
+  MRS: { code: 'MRS', city: 'Marseille', country: 'FR', lat: 43.2965, lng: 5.3698, ixp: 'Marseille Cable Landing' },
+  DXB: { code: 'DXB', city: 'Dubai', country: 'AE', lat: 25.2048, lng: 55.2708, ixp: '海缆中东枢纽' },
+  BOM: { code: 'BOM', city: 'Mumbai', country: 'IN', lat: 19.076, lng: 72.8777, ixp: 'Mumbai Cable Landing' },
+  SIN: { code: 'SIN', city: 'Singapore', country: 'SG', lat: 1.3521, lng: 103.8198, ixp: 'Equinix SG / SGIX' },
+  HKG: { code: 'HKG', city: 'Hong Kong', country: 'HK', lat: 22.3193, lng: 114.1694, ixp: 'HKIX' },
+  TYO: { code: 'TYO', city: 'Tokyo', country: 'JP', lat: 35.6762, lng: 139.6503, ixp: 'JPIX / BBIX' },
+  EWR: { code: 'EWR', city: 'New York', country: 'US', lat: 40.7128, lng: -74.006, ixp: 'NYIIX / Equinix NY' },
+  IAD: { code: 'IAD', city: 'Ashburn', country: 'US', lat: 39.0438, lng: -77.4874, ixp: 'Equinix DC' },
+  YYZ: { code: 'YYZ', city: 'Toronto', country: 'CA', lat: 43.6532, lng: -79.3832, ixp: 'TorIX' },
+  ORD: { code: 'ORD', city: 'Chicago', country: 'US', lat: 41.8781, lng: -87.6298, ixp: 'Equinix CH' },
+  SJC: { code: 'SJC', city: 'San Jose', country: 'US', lat: 37.3382, lng: -121.8863, ixp: 'Equinix SV' },
+  LAX: { code: 'LAX', city: 'Los Angeles', country: 'US', lat: 34.0522, lng: -118.2437, ixp: 'Any2West' },
+  SEA: { code: 'SEA', city: 'Seattle', country: 'US', lat: 47.6062, lng: -122.3321, ixp: 'SIX' },
 }
 
 const rad = Math.PI / 180
@@ -107,49 +107,49 @@ function candidateCorridors(fromReg: Region, toReg: Region): Corridor[] {
     'EU->AS_E': [
       { name: '欧美跨洋绕行（大西洋 + 北美陆缆 + 太平洋）', hubs: ['LON', 'EWR', 'SJC'] },
       { name: '欧亚海缆走廊（地中海 + 红海 + 印度洋）', hubs: ['FRA', 'MRS', 'BOM', 'SIN'] },
-      { name: '欧亚南线海缆（马赛 + 新加坡 + 香港）', hubs: ['MRS', 'DXB', 'SIN', 'HKG'] },
+      { name: '欧亚南线海缆（Marseille + Singapore + Hong Kong）', hubs: ['MRS', 'DXB', 'SIN', 'HKG'] },
     ],
     'EU->AS_SE': [
-      { name: '欧亚主干海缆（马赛 + 迪拜 + 孟买）', hubs: ['FRA', 'MRS', 'DXB', 'BOM'] },
-      { name: '欧亚直连海缆（马赛 + 孟买）', hubs: ['MRS', 'BOM'] },
-      { name: '跨美绕行（伦敦 + 纽约 + 圣何塞）', hubs: ['LON', 'EWR', 'SJC', 'TYO'] },
+      { name: '欧亚主干海缆（Marseille + Dubai + Mumbai）', hubs: ['FRA', 'MRS', 'DXB', 'BOM'] },
+      { name: '欧亚直连海缆（Marseille + Mumbai）', hubs: ['MRS', 'BOM'] },
+      { name: '跨美绕行（London + New York + San Jose）', hubs: ['LON', 'EWR', 'SJC', 'TYO'] },
     ],
     'EU->NA_E': [
-      { name: '跨大西洋主干（伦敦 + 纽约）', hubs: ['LON', 'EWR'] },
-      { name: '跨大西洋北线（伦敦）', hubs: ['LON'] },
+      { name: '跨大西洋主干（London + New York）', hubs: ['LON', 'EWR'] },
+      { name: '跨大西洋北线（London）', hubs: ['LON'] },
     ],
     'EU->NA_W': [
-      { name: '欧美跨陆走廊（伦敦 + 纽约 + 芝加哥）', hubs: ['LON', 'EWR', 'ORD'] },
-      { name: '欧美中转走廊（纽约 + 圣何塞）', hubs: ['EWR', 'SJC'] },
+      { name: '欧美跨陆走廊（London + New York + Chicago）', hubs: ['LON', 'EWR', 'ORD'] },
+      { name: '欧美中转走廊（New York + San Jose）', hubs: ['EWR', 'SJC'] },
     ],
     'NA_E->NA_W': [
-      { name: '北美横贯陆缆（芝加哥）', hubs: ['ORD'] },
-      { name: '北美东岸中转（阿什本 + 芝加哥）', hubs: ['IAD', 'ORD'] },
+      { name: '北美横贯陆缆（Chicago）', hubs: ['ORD'] },
+      { name: '北美东岸中转（Ashburn + Chicago）', hubs: ['IAD', 'ORD'] },
     ],
     'NA_E->AS_E': [
-      { name: '美东经美西跨太平洋（芝加哥 + 圣何塞）', hubs: ['ORD', 'SJC'] },
-      { name: '美东经西雅图跨太平洋（西雅图）', hubs: ['SEA'] },
+      { name: '美东经美西跨太平洋（Chicago + San Jose）', hubs: ['ORD', 'SJC'] },
+      { name: '美东经Seattle跨太平洋（Seattle）', hubs: ['SEA'] },
     ],
     'NA_E->AS_SE': [
-      { name: '美东经美西-东京海缆（圣何塞 + 东京）', hubs: ['ORD', 'SJC', 'TYO'] },
-      { name: '美东经欧洲-海缆（伦敦 + 马赛 + 孟买）', hubs: ['LON', 'MRS', 'BOM'] },
+      { name: '美东经美西－Tokyo 海缆（San Jose + Tokyo）', hubs: ['ORD', 'SJC', 'TYO'] },
+      { name: '美东经欧洲-海缆（London + Marseille + Mumbai）', hubs: ['LON', 'MRS', 'BOM'] },
     ],
     'NA_W->AS_E': [
-      { name: '跨太平洋北线（西雅图）', hubs: ['SEA'] },
-      { name: '跨太平洋直连（圣何塞）', hubs: ['SJC'] },
+      { name: '跨太平洋北线（Seattle）', hubs: ['SEA'] },
+      { name: '跨太平洋直连（San Jose）', hubs: ['SJC'] },
     ],
     'NA_W->AS_SE': [
-      { name: '跨太平洋经东京海缆（东京）', hubs: ['TYO'] },
-      { name: '跨太平洋经香港海缆（东京 + 香港）', hubs: ['TYO', 'HKG'] },
+      { name: '跨太平洋经 Tokyo 海缆（Tokyo）', hubs: ['TYO'] },
+      { name: '跨太平洋经 Hong Kong 海缆（Tokyo + Hong Kong）', hubs: ['TYO', 'HKG'] },
     ],
     'AS_E->AS_SE': [
-      { name: '亚太海缆走廊（香港）', hubs: ['HKG'] },
+      { name: '亚太海缆走廊（Hong Kong）', hubs: ['HKG'] },
     ],
     'EU->EU': [
-      { name: '欧洲核心 IX 互联（法兰克福）', hubs: ['FRA'] },
+      { name: '欧洲核心 IX 互联（Frankfurt）', hubs: ['FRA'] },
     ],
     'NA_E->NA_E': [
-      { name: '北美东岸 IX 互联（纽约）', hubs: ['EWR'] },
+      { name: '北美东岸 IX 互联（New York）', hubs: ['EWR'] },
     ],
   }
   if (table[key]) return table[key]
@@ -189,7 +189,7 @@ export function parseRouteHops(raw: unknown): Record<string, CustomHopInput[]> {
       for (const item of value) {
         if (!item || typeof item !== 'object') continue
         const rec = item as Record<string, unknown>
-        const city = str(rec.city).trim().slice(0, 60)
+        const city = cityNameEn(str(rec.city).slice(0, 60))
         const lat = coordinate(rec.lat)
         const lng = coordinate(rec.lng)
         if (!city || !validCoords(lat, lng)) continue

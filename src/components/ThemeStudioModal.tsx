@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import { adminNodes, discoverNodes, getTasks, meshPlan, provisionMesh, syncNodeFinance } from '../lib/admin'
 import { accentColors } from '../lib/accents'
-import { fields } from '../lib/config'
+import { billingControls, fields } from '../lib/config'
+import { formatGeoLocation } from '../lib/geo'
 import { cycleLabels, currency } from '../lib/finance'
 import { readMeta } from '../lib/geo'
 import { finite, flag } from '../lib/protocol'
@@ -42,7 +43,7 @@ const topology = [
   'routeHopsJson',
   'cityRulesText',
 ] as const
-const finance = ['showFinanceBar', 'baseCurrency', 'exchangeRatesJson', 'showBackhaulSection'] as const
+const finance = ['baseCurrency', 'exchangeRatesJson', 'showBackhaulSection'] as const
 const site = ['cardLatencyRulesText', 'lookingGlassJson', 'alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
 const settingExamples = {
   cardLatencyRulesText: '电信=上海电信\n联通=北京联通\n移动=广东移动\n香港=HKG\n德国=19',
@@ -221,7 +222,7 @@ function MetadataTable({
   ) => update({ [key]: text })
   return (
     <>
-      <h3 className="studio-subheading">节点续费与元数据管理</h3>
+      <h3 className="studio-subheading">{admin ? '节点续费与元数据管理' : '节点元数据'}</h3>
       {nodes.length > 0 ? (
         <div className="table-overflow studio-table">
           <table className="data-table">
@@ -229,7 +230,7 @@ function MetadataTable({
               <tr>
                 <th>节点</th>
                 <th>自治号 / 机房</th>
-                <th>价格 / 到期</th>
+                {admin && <th>价格 / 到期</th>}
                 <th>操作</th>
               </tr>
             </thead>
@@ -246,12 +247,12 @@ function MetadataTable({
                     <td>
                       {peer.asn || '—'}
                       {peer.inferred && ' ≈'}
-                      <small className="table-secondary">{override?.city || peer.org}</small>
+                      <small className="table-secondary">{formatGeoLocation(override?.city, item.country) || peer.org}</small>
                     </td>
-                    <td>
+                    {admin && <td>
                       {finite(amount) ? currency(amount, override?.currency || item.currency || 'CNY') : '—'}
                       <small className="table-secondary">{override?.expireDate || item.expires_at || '—'}</small>
-                    </td>
+                    </td>}
                     <td>
                       <button
                         className="control"
@@ -282,6 +283,7 @@ function MetadataTable({
             流量校准
           </button>
           <div className="settings-grid">
+            {admin && <>
             <label className="setting">
               <span className="input-label">续费日期</span>
               <input
@@ -345,6 +347,7 @@ function MetadataTable({
               </datalist>
               <small>支持 1m–1200m 及命名周期。</small>
             </label>
+            </>}
             <label className="setting">
               <span className="input-label">ASN 自治号</span>
               <input
@@ -439,10 +442,10 @@ function MetadataTable({
           )}
         </Glass>
       )}
-      <details className="studio-json">
+      {admin && <details className="studio-json">
         <summary>高级编辑 · 节点元数据 JSON</summary>
         <Settings keys={['nodeMetaJson']} config={config} patch={patch} />
-      </details>
+      </details>}
       <h3 className="studio-subheading">流量累计账本</h3>
       <p>
         已归档 {archived.length} 台 · {bytes(archived.reduce((sum, e) => sum + e.totalRx + e.totalTx, 0))}
@@ -491,7 +494,7 @@ function MetadataTable({
           清空已删节点归档
         </button>
       </div>
-      <Settings keys={finance} config={config} patch={patch} />
+      <Settings keys={admin ? [...billingControls, ...finance] : finance} config={config} patch={patch} />
     </>
   )
 }

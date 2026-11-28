@@ -4,15 +4,26 @@ import { trafficForecast } from '../lib/traffic'
 import type { Finance } from '../lib/finance'
 import { categoryFor } from '../lib/backhaul'
 import { asnFor, type MeshLink, type Probe } from '../lib/mesh'
-import type { Node, MetaMap } from '../lib/types'
+import type { BillingVisibility, Node, MetaMap } from '../lib/types'
 
-export type FleetData = {
+export type FleetData = BillingVisibility & {
   nodes: Node[]
   meta: MetaMap
   ledger: Map<string, Finance>
   probes: ReadonlyMap<string, Probe[]>
   links: MeshLink[]
   mapping: Record<string, unknown>
+}
+function snapshotFinance(finance: Finance | undefined, { canShowFinance, canShowExpiry }: BillingVisibility) {
+  if (!finance || (!canShowFinance && !canShowExpiry)) return undefined
+  const {
+    price, code, cycle, months, cycleDays, remaining, monthly, label, baseRemaining, cnyRemaining, baseMonthly,
+    days, fraction, renew, inferredRenew, expire,
+  } = finance
+  return {
+    ...(canShowFinance && { price, code, cycle, months, cycleDays, remaining, monthly, label, baseRemaining, cnyRemaining, baseMonthly }),
+    ...(canShowExpiry && { days, fraction, renew, inferredRenew, expire }),
+  }
 }
 export function backhaulFor(node: Node, { nodes, probes, mapping }: FleetData) {
   return (probes.get(String(node.id)) ?? [])
@@ -47,7 +58,7 @@ export function exportSnapshot(data: FleetData) {
         resetDay: n.traffic_reset_day,
         localPreview: !!n.simulatedTraffic,
       },
-      finance: ledger.get(String(n.id)),
+      finance: snapshotFinance(ledger.get(String(n.id)), data),
       backhaul: backhaulFor(n, data),
     })),
     mesh: {

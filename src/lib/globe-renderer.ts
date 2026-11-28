@@ -101,6 +101,8 @@ function disc(ctx: CanvasRenderingContext2D, x: number, y: number, radius: numbe
 type Dimensions = Pick<View, 'width' | 'height' | 'zoom'>
 const sphereRadius = ({ width, height, zoom }: Dimensions) => Math.min(width * 0.36, height * 0.385) * zoom
 const mapScale = ({ width, height, zoom }: Dimensions) => Math.min(width / 405, height / 230) * zoom
+export const clampGlobeZoom = (zoom: number) => Math.max(0.68, Math.min(2.8, zoom))
+export const wheelZoomFactor = (deltaPixels: number) => Math.max(0.75, Math.min(1.35, Math.exp(-deltaPixels * 0.0014)))
 
 export function dragDeltaToViewDelta(dx: number, dy: number, view: Dimensions & Pick<View, 'lat' | 'mode'>) {
   const flat = view.mode === 'raster-flat'
@@ -148,8 +150,8 @@ function drawEarth(
     ctx.canvas.height,
     mode,
     light,
-    view.lon.toFixed(moving ? 1 : 2),
-    view.lat.toFixed(moving ? 1 : 2),
+    view.lon.toFixed(2),
+    view.lat.toFixed(2),
     Math.round(cx),
     Math.round(cy),
     view.zoom.toFixed(3),

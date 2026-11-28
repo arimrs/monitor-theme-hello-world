@@ -29,19 +29,24 @@ export function writeLocal(key: string, value: unknown) {
   }
 }
 
-export function selectConfig(raw: unknown): Partial<Config> {
+export const billingControls = ['showFinanceBar', 'publicShowFinance', 'publicShowExpiry'] as const
+const localField = (key: string) => !billingControls.some((setting) => setting === key)
+
+export function selectConfig(raw: unknown, source: 'site' | 'local' = 'site'): Partial<Config> {
   const saved = record(raw)
   return Object.fromEntries(
-    fields.filter((field) => fits(field, saved[field.key])).map((field) => [field.key, saved[field.key]]),
+    fields
+      .filter((field) => (source === 'site' || localField(field.key)) && fits(field, saved[field.key]))
+      .map((field) => [field.key, saved[field.key]]),
   )
 }
 
 export function localPrefs() {
-  return selectConfig(readLocal(storageKey))
+  return selectConfig(readLocal(storageKey), 'local')
 }
 
 export function initialConfig(): Config {
-  return { ...defaults, ...selectConfig(readLocal(siteCacheKey)), ...localPrefs() }
+  return { ...defaults, ...selectConfig(readLocal(siteCacheKey), 'local'), ...localPrefs() }
 }
 
 export function cacheSiteMode(site: Pick<Config, 'themeMode'>) {
@@ -59,10 +64,12 @@ export async function loadConfig(signal?: AbortSignal): Promise<{ site: Config; 
   return { site, config: { ...site, ...localPrefs() } }
 }
 
-export function applyConfigPatch(raw: unknown, values: Partial<Config>) {
+export function applyConfigPatch(raw: unknown, values: Partial<Config>, source: 'site' | 'local' = 'site') {
   const next = { ...record(raw) }
+  if (source === 'local') for (const key of billingControls) delete next[key]
   const patch = values as Record<string, Scalar>
   for (const field of fields) {
+    if (source === 'local' && !localField(field.key)) continue
     if (!Object.hasOwn(patch, field.key)) continue
     const value = patch[field.key]
     if (!fits(field, value)) throw new Error(`${field.label}的设置值无效`)
@@ -86,7 +93,7 @@ export async function saveConfig(patch: Partial<Config> | ((site: Config) => Par
 }
 
 export function saveLocal(values: Partial<Config>) {
-  if (!writeLocal(storageKey, selectConfig(values))) throw new Error('浏览器未能保存本机设置')
+  if (!writeLocal(storageKey, selectConfig(values, 'local'))) throw new Error('浏览器未能保存本机设置')
 }
 
 export function jsonObject(value: string) {

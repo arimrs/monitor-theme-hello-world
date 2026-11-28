@@ -1,5 +1,7 @@
 import { asnFor, jitterText, latencyText, lossText, type MeshLink } from '../lib/mesh'
 import { backhaulRating } from '../lib/backhaul'
+import { formatGeoLocation } from '../lib/geo'
+import { flag } from '../lib/protocol'
 import { routeCitiesSummary, routeStatusLabel, type RouteTrace } from '../lib/routing'
 import type { Node, MetaMap, Id } from '../lib/types'
 import { Sparkline } from './Sparkline'
@@ -39,10 +41,12 @@ export function PairTelemetry({
           {a.name} [{left.asn || '—'}] ⇄ {b.name} [{right.asn || '—'}]
         </strong>
       </header>
-      <small>
-        {[left.org, city(a.id)].filter(Boolean).join(' · ')} ⇄{' '}
-        {[right.org, city(b.id)].filter(Boolean).join(' · ')}
-      </small>
+      <div className="pair-locations">
+        {([[a, left.org], [b, right.org]] as const).map(([endpoint, org]) => {
+          const label = [formatGeoLocation(city(endpoint.id), endpoint.country), org].filter(Boolean).join(' · ')
+          return label && <span key={endpoint.id}>{flag(endpoint.country)} <small className="geo-label" title={label}>{label}</small></span>
+        })}
+      </div>
       {(left.inferred || right.inferred) && <small>≈ 厂商推断 ASN（管理员登录后自动识别）</small>}
       {trace && (
         <div className="pair-route-box">

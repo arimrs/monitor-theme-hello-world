@@ -1,5 +1,5 @@
 import { trafficForecast, trafficModes } from '../lib/traffic'
-import { currency } from '../lib/finance'
+import { currency, expiryLabel } from '../lib/finance'
 import { carrierName, carriers } from '../lib/backhaul'
 import { asnFor, latencyText } from '../lib/mesh'
 import { bytes } from '../lib/protocol'
@@ -37,7 +37,8 @@ export function CompareDrawer({
         ' · ' +
         trafficModes[traffic.mode],
       bytes(traffic.projection) + ' · ' + traffic.days + ' 天后重置',
-      finance.fraction !== null ? currency(finance.remaining, finance.code) : '—',
+      ...(data.canShowFinance ? [finance.fraction !== null ? currency(finance.remaining, finance.code) : '—'] : []),
+      ...(data.canShowExpiry ? [expiryLabel(finance.days)] : []),
       ...carriers.map(
         (carrier) =>
           backhaul
@@ -87,7 +88,8 @@ export function CompareDrawer({
                     '实时网速',
                     '月流量 / 配额',
                     '预计周期用量',
-                    '剩余价值',
+                    ...(data.canShowFinance ? ['剩余价值'] : []),
+                    ...(data.canShowExpiry ? ['到期'] : []),
                     ...carriers.map((c) => carrierName[c] + '回程'),
                   ].map((key, i) => (
                     <tr key={key}>

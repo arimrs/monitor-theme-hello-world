@@ -4,7 +4,7 @@ import { amount, bytes } from '../lib/protocol'
 import { currency, financeTotals } from '../lib/finance'
 import { meshStats, latencyText, lossText } from '../lib/mesh'
 import type { FleetTrafficSummary } from '../lib/trafficLedger'
-import type { Node } from '../lib/types'
+import type { BillingVisibility, Node } from '../lib/types'
 
 export function HeroTelemetryDeck({
   nodes,
@@ -12,19 +12,19 @@ export function HeroTelemetryDeck({
   stats,
   finance,
   base,
-  showFinance,
+  canShowFinance,
+  canShowExpiry,
   flat,
   siteName,
   group,
   connection,
   loaded,
-}: {
+}: BillingVisibility & {
   nodes: Node[]
   traffic: FleetTrafficSummary
   stats: ReturnType<typeof meshStats>
   finance: ReturnType<typeof financeTotals>
   base: string
-  showFinance: boolean
   flat: boolean
   siteName: string
   group?: string
@@ -73,17 +73,19 @@ export function HeroTelemetryDeck({
       value: `${stats.measured} / ${stats.possible}`,
       detail: flat ? '2D 绕路轨迹' : '3D 直连弧线',
     },
-    ...(showFinance
+    ...(canShowFinance
       ? [
           { icon: Wallet, label: '总剩余价值', value: currency(finance.remaining, base), detail: '基准 ' + base },
           {
             icon: CalendarDays,
-            label: '月均摊 / 临期',
+            label: canShowExpiry ? '月均摊 / 临期' : '月均摊',
             value: currency(finance.monthly, base) + '/月',
-            detail: `${finance.ending} 台 7天内到期`,
+            detail: canShowExpiry ? `${finance.ending} 台 7天内到期` : '基准 ' + base,
           },
         ]
-      : []),
+      : canShowExpiry
+        ? [{ icon: CalendarDays, label: '临期', value: `${finance.ending} 台`, detail: '7 天内到期' }]
+        : []),
   ]
   return (
     <Glass className="telemetry-deck">

@@ -2,7 +2,7 @@
   "name": "Hello World · 液态光栅地球",
   "short": "hello-world",
   "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -340,8 +340,22 @@
       "key": "showFinanceBar",
       "type": "boolean",
       "default": true,
-      "label": "显示舰队资产",
+      "label": "显示总览资产卡片",
       "help": "总览中显示剩余价值、月均费用和临期节点。"
+    },
+    {
+      "key": "publicShowFinance",
+      "type": "boolean",
+      "default": false,
+      "label": "对访客显示剩余价值与价格",
+      "help": "默认关闭（仅管理员可见）。仅管理员可修改并保存。"
+    },
+    {
+      "key": "publicShowExpiry",
+      "type": "boolean",
+      "default": false,
+      "label": "对访客显示到期与剩余时间",
+      "help": "默认关闭（仅管理员可见）。仅管理员可修改并保存。"
     },
     {
       "key": "baseCurrency",

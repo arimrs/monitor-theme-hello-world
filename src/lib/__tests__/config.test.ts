@@ -6,10 +6,14 @@ import {
   applyConfigPatch,
   defaults,
   fields,
+  initialConfig,
   loadConfig,
+  localPrefs,
   resolveTone,
   saveConfig,
+  saveLocal,
   selectConfig,
+  storageKey,
   validateLookingGlassConfig,
 } from '../config'
 import { fits, validateManifest } from '../schema.mjs'
@@ -23,7 +27,7 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(defaults.accentPreset, 'glacier')
   assert.equal(defaults.auroraPreset, 'obsidian')
   assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
-  assert.equal(fields.length, 39)
+  assert.equal(fields.length, 41)
   assert.equal(defaults.trafficLedgerJson, '{}')
   assert.equal(defaults.routeHopsJson, '{}')
   assert.equal(defaults.cardLatencyRulesText, '')
@@ -32,6 +36,37 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(fields.find((field) => field.key === 'lookingGlassJson')?.type, 'text')
   assert.equal(Object.keys(defaults).length, fields.length)
   for (const field of fields) assert.ok(fits(field, defaults[field.key as keyof typeof defaults]))
+})
+
+test('billing is private by default and only Hub config can grant public visibility', async (t) => {
+  assert.equal(defaults.showFinanceBar, true)
+  assert.equal(defaults.publicShowFinance, false)
+  assert.equal(defaults.publicShowExpiry, false)
+  const forged = { showFinanceBar: false, publicShowFinance: true, publicShowExpiry: true, globeAutoRotate: true }
+  const cache = new Map([[storageKey, JSON.stringify(forged)], ['hello-world:last-site', JSON.stringify(forged)]])
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => cache.get(key), setItem: (key: string, value: string) => cache.set(key, value) },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  assert.deepEqual(localPrefs(), { globeAutoRotate: true })
+  assert.deepEqual(initialConfig(), { ...defaults, globeAutoRotate: true })
+  assert.deepEqual(selectConfig(forged, 'local'), { globeAutoRotate: true })
+  assert.deepEqual(applyConfigPatch(forged, { ...forged, footerText: 'demo' }, 'local'), {
+    globeAutoRotate: true, footerText: 'demo',
+  })
+  saveLocal(forged)
+  assert.deepEqual(JSON.parse(cache.get(storageKey)!), { globeAutoRotate: true })
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"publicShowExpiry":true,"showFinanceBar":false}'))
+  const { site, config } = await loadConfig()
+  assert.equal(config.publicShowFinance, false)
+  assert.equal(config.publicShowExpiry, true)
+  assert.equal(config.showFinanceBar, false)
+  assert.equal(applyConfigPatch(site, { publicShowFinance: true }).publicShowFinance, true)
 })
 
 test('schema rejects malformed defaults, ranges, duplicated keys and unsupported fields', () => {

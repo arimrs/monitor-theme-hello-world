@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Activity, ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpRight, Radar, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Activity, ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpRight, LoaderCircle, Play, Radar, Search, Terminal } from 'lucide-react'
 import { categoryFor } from '../lib/backhaul'
 import { lossLabel, rttLabel, summarizeLatency } from '../lib/cardLatency'
-import { cityRules, nodeGeo, withPopCodes } from '../lib/geo'
-import { resolveLookingGlassUrl } from '../lib/lookingGlass'
+import { cityRules, formatGeoLocation, nodeGeo, withPopCodes } from '../lib/geo'
+import { isLiveResult, liveTaskPort, liveTaskTarget, liveTasks, resolveLookingGlassUrl, runLiveTask, type LiveResult, type LiveTask } from '../lib/lookingGlass'
 import { asnFor, matchMeshNode, useMeshData, type MeshLink, type Probe } from '../lib/mesh'
 import { bytes, flag, str } from '../lib/protocol'
 import {
@@ -21,6 +21,154 @@ import { Chip, Glass } from './UI'
 
 const pairKey = (from: Id, to: Id) => JSON.stringify([String(from), String(to)])
 const noProbes: Probe[] = []
+const historyKey = 'hello-world:lg-history'
+const fallbackTargets = [
+  ['lg-probes', 'Hub 实测探针列表'],
+  ['lg-http', '访客 HTTP 测速'],
+  ['lg-command', '命令生成器'],
+] as const
+type FallbackTarget = (typeof fallbackTargets)[number][0]
+
+function readTaskHistory(): LiveResult[] {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(historyKey) ?? '[]')
+    return Array.isArray(saved) ? saved.filter(isLiveResult).slice(0, 5) : []
+  } catch {
+    return []
+  }
+}
+
+function LookingGlassTasks({ node, nodes, url, onFallback }: {
+  node: Node
+  nodes: Node[]
+  url?: string
+  onFallback: (anchor: FallbackTarget) => void
+}) {
+  const [task, setTask] = useState<LiveTask>('ping')
+  const [target, setTarget] = useState('')
+  const [portText, setPort] = useState('443')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [unavailable, setUnavailable] = useState(false)
+  const [result, setResult] = useState<LiveResult>()
+  const [history, setHistory] = useState(readTaskHistory)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
+  const host = liveTaskTarget(target)
+  const port = task === 'tcping' ? liveTaskPort(portText) : undefined
+  const badPort = task === 'tcping' && port === undefined
+  const availableSource = node.online && node.public !== false
+  const nodeName = (id: Id) => nodes.find((item) => String(item.id) === String(id))?.name ?? String(id)
+
+  const run = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!host || badPort || !availableSource || pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true)
+    setMessage('')
+    setUnavailable(false)
+    setResult(undefined)
+    try {
+      const response = await runLiveTask({ nodeId: node.id, task, target: host, port }, controller.signal)
+      if (controller.signal.aborted) return
+      if (response) {
+        setResult(response)
+        const next = [response, ...history].slice(0, 5)
+        setHistory(next)
+        try {
+          sessionStorage.setItem(historyKey, JSON.stringify(next))
+        } catch {
+          /* History remains available while the panel is open. */
+        }
+      } else {
+        setUnavailable(true)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setMessage((error as Error).message)
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null
+        setBusy(false)
+      }
+    }
+  }
+  const cancel = () => {
+    pending.current?.abort()
+    pending.current = null
+    setBusy(false)
+    setMessage('已取消等待任务结果。')
+  }
+
+  return (
+    <Glass className="lg-panel lg-live" aria-labelledby="lg-live-heading">
+      <div className="lg-section-head">
+        <h2 id="lg-live-heading"><Terminal size={19} /> 实时网络诊断任务 <small>Looking Glass Tasks</small></h2>
+      </div>
+      <form className="lg-live-form" onSubmit={(event) => void run(event)}>
+        <div className="segmented" role="group" aria-label="任务类型">
+          {(Object.keys(liveTasks) as LiveTask[]).map((item) => (
+            <button key={item} type="button" disabled={busy} aria-pressed={task === item} onClick={() => setTask(item)}>{liveTasks[item]}</button>
+          ))}
+        </div>
+        <div className="lg-live-inputs">
+          <label className="lg-picker">
+            <span className="input-label">目标 IP 或域名</span>
+            <input className="control" value={target} placeholder="1.1.1.1 或 cloudflare.com"
+              aria-invalid={!!target && !host} disabled={busy} maxLength={255} autoCapitalize="off" autoComplete="off" spellCheck={false}
+              onChange={(event) => setTarget(event.target.value)} />
+          </label>
+          {task === 'tcping' && <label className="lg-picker lg-live-port">
+            <span className="input-label">端口</span>
+            <input className="control" value={portText} aria-invalid={badPort} disabled={busy}
+              inputMode="numeric" placeholder="443" onChange={(event) => setPort(event.target.value)} />
+          </label>}
+          <div className="lg-controls">
+            <button type="submit" className="control lg-primary" disabled={busy || !availableSource || !host || badPort}>
+              {busy ? <LoaderCircle className="lg-spinner" size={15} /> : <Play size={15} />}
+              {busy ? '执行中…' : '执行任务 / Run'}
+            </button>
+            {busy && <button type="button" className="control" onClick={cancel}>取消</button>}
+          </div>
+        </div>
+        {(!availableSource || !!target && !host || badPort) && <p className="lg-empty">
+          {!availableSource ? '请选择在线的公开节点。' : !host ? '请输入公网 IP 或完整域名。' : '端口须为 1–65535 的整数。'}
+        </p>}
+      </form>
+      {message && <p className="lg-empty" role="status">{message}</p>}
+      {unavailable && (
+        <div className="lg-live-notice">
+          <p role="status">此站点暂未提供实时命令。执行任务需要可选的 <code>/api/lg/run</code> 服务，也可使用外部 Looking Glass。</p>
+          <div className="lg-controls">
+            {fallbackTargets.map(([anchor, label]) => <button type="button" className="control" key={anchor} onClick={() => onFallback(anchor)}>{label}</button>)}
+            {url && <a className="control" href={url} target="_blank" rel="noopener noreferrer">打开外部 LG <ArrowUpRight size={13} /></a>}
+          </div>
+        </div>
+      )}
+      {result && (
+        <div className="lg-live-result">
+          <div className="lg-controls" aria-label="执行详情">
+            <Chip>{nodeName(result.nodeId)}</Chip>
+            <code className="chip lg-live-command" title={result.command}>{result.command}</code>
+            <Chip>{result.durationMs} ms</Chip>
+            <Chip tone={result.ok ? 'green' : 'amber'}>{result.exitCode === undefined ? result.ok ? '成功' : '未成功' : `退出码 ${result.exitCode}`}</Chip>
+            <CopyButton key={result.output} text={result.output}>复制输出 / Copy Output</CopyButton>
+          </div>
+          <pre tabIndex={0} aria-label="任务输出">{result.output || '—'}</pre>
+          {result.summary && <p className="lg-empty">{result.summary}</p>}
+        </div>
+      )}
+      {!!history.length && <details className="lg-live-history" open>
+        <summary>最近任务 ({history.length}/5)</summary>
+        <ul>{history.map((item, index) => <li key={index}>
+          <button type="button" disabled={busy} onClick={() => setResult(item)} title={item.target}>
+            <span>{liveTasks[item.task]}</span><span className="geo-label">{item.target}</span><small>{item.durationMs} ms</small>
+          </button>
+        </li>)}</ul>
+      </details>}
+    </Glass>
+  )
+}
 type HubData = {
   nodes: Node[]
   meta: MetaMap
@@ -162,7 +310,7 @@ function HubDiagnostics({
   const report = () =>
     [
       '# Looking Glass 诊断报告',
-      `${node.name} · ${sourceGeo?.pop ?? '—'} · ${sourceGeo?.city ?? '—'} · ${asnFor(node, meta[id]).asn || '—'} · ${node.online ? '在线' : '离线'}`,
+      `${node.name} · ${sourceGeo?.pop ?? '—'} · ${formatGeoLocation(sourceGeo?.city, node.country) || '—'} · ${asnFor(node, meta[id]).asn || '—'} · ${node.online ? '在线' : '离线'}`,
       `生成时间: ${new Date().toISOString()}`,
       '',
       ...tasks.map((probe) => {
@@ -246,7 +394,7 @@ function HubDiagnostics({
         <div className="lg-section-head">
           <div>
             <h2 id="lg-probes">
-              <Activity size={17} /> 实时探测
+              <Activity size={17} /> Hub 实测探针列表
             </h2>
             <p>{tasks.length ? `${tasks.length} 项任务 · 最近 20 个时间桶` : 'Hub 探测历史'}</p>
           </div>
@@ -309,6 +457,16 @@ export function LookingGlass({
   urls: Record<string, unknown>
 }) {
   const [tab, setTab] = useState<'hub' | 'external'>('hub')
+  const [fallback, setFallback] = useState<{ anchor: FallbackTarget }>()
+  useEffect(() => {
+    if (!fallback) return
+    const target = document.getElementById(fallback.anchor)
+    target?.scrollIntoView({ block: 'start' })
+  }, [fallback])
+  const openFallback = (anchor: FallbackTarget) => {
+    setTab(anchor === 'lg-probes' ? 'hub' : 'external')
+    setFallback({ anchor })
+  }
   const { nodes, meta } = hub
   const locations = usePopLocations(nodes, meta, hub.config.cityRulesText)
   const node =
@@ -316,6 +474,7 @@ export function LookingGlass({
     (id === null ? (nodes.find((item) => item.online) ?? nodes[0]) : undefined)
   const nodeId = node ? String(node.id) : ''
   const geo = locations.get(nodeId)
+  const location = formatGeoLocation(geo?.city ?? meta[nodeId]?.city, node?.country)
   const as = node ? asnFor(node, meta[nodeId]) : undefined
   const asn = as?.asn
   const url = node && resolveLookingGlassUrl(node.id, str(node.public_remark), urls)
@@ -329,7 +488,7 @@ export function LookingGlass({
           </h1>
           {!!nodes.length && (
             <NodePicker
-              label="诊断节点"
+              label="源节点 / Source Node"
               nodes={nodes}
               value={nodeId}
               onChange={onNode}
@@ -346,7 +505,7 @@ export function LookingGlass({
               <strong>{node.name}</strong>
               <div className="node-tags">
                 <Chip>{geo?.pop ?? (str(node.country).toUpperCase() || 'POP —')}</Chip>
-                <span>{geo?.city ?? meta[nodeId]?.city ?? '城市未知'}</span>
+                {location && <span className="geo-label" title={location}>{location}</span>}
                 <AsnBadge node={node} meta={meta[nodeId]} />
                 <NodeStatus node={node} />
               </div>
@@ -385,6 +544,7 @@ export function LookingGlass({
       </Glass>
       {node && (
         <>
+          <LookingGlassTasks key={nodeId} node={node} nodes={nodes} url={url} onFallback={openFallback} />
           <div className="segmented lg-tabs" aria-label="Looking Glass 功能">
             <button aria-pressed={tab === 'hub'} onClick={() => setTab('hub')}>
               实时探测与路由诊断

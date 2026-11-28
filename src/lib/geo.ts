@@ -6,44 +6,70 @@ import type { Geo, MetaMap, Node, NodeMeta } from './types'
 
 type Place = [string, number, number]
 const cityEntries: [RegExp, Place][] = [
-  [/amsterdam|阿姆斯特丹|荷兰|\bnl\b|🇳🇱/iu, ['阿姆斯特丹', 52.367, 4.904]],
-  [/frankfurt|法兰克福|德国|hetzner|\bfra\b|\bde\b|🇩🇪/iu, ['法兰克福', 50.11, 8.682]],
-  [/london|伦敦|英国|\blhr\b|\buk\b|\bgb\b|🇬🇧/iu, ['伦敦', 51.507, -0.128]],
-  [/osaka|大阪|\bkix\b/iu, ['大阪', 34.694, 135.502]],
-  [/tokyo|东京|日本|\btyo\b|\bjp\b|🇯🇵/iu, ['东京', 35.676, 139.65]],
-  [/singapore|新加坡|狮城|\bsg\b|🇸🇬/iu, ['新加坡', 1.352, 103.819]],
-  [/hong[ -]?kong|香港|\bhkg?\b|🇭🇰/iu, ['香港', 22.319, 114.169]],
-  [/taipei|台北|台湾|\btpe\b|🇹🇼/iu, ['台北', 25.033, 121.565]],
-  [/seoul|首尔|韩国|\bicn\b|🇰🇷/iu, ['首尔', 37.566, 126.978]],
-  [/shanghai|上海/iu, ['上海', 31.23, 121.473]],
-  [/beijing|北京/iu, ['北京', 39.904, 116.407]],
-  [/guangdong|guangzhou|广东|广州/iu, ['广州', 23.129, 113.264]],
-  [/oregon|portland|俄勒冈/iu, ['波特兰', 45.52, -122.68]],
-  [/virginia|ashburn|弗吉尼亚/iu, ['阿什本', 39.04, -77.48]],
-  [/los angeles|洛杉矶|美西|\blax\b/iu, ['洛杉矶', 34.052, -118.244]],
-  [/san jose|圣何塞|\bsjc\b/iu, ['圣何塞', 37.338, -121.886]],
-  [/newark|纽瓦克|\bewr\b/iu, ['纽瓦克', 40.736, -74.172]],
-  [/new york|纽约|美东|\bnyc\b/iu, ['纽约', 40.713, -74.006]],
-  [/seattle|西雅图/iu, ['西雅图', 47.606, -122.332]],
-  [/dallas|达拉斯|\bdfw\b/iu, ['达拉斯', 32.777, -96.797]],
-  [/toronto|多伦多|\byyz\b|🇨🇦/iu, ['多伦多', 43.653, -79.383]],
-  [/paris|巴黎|法国|\bcdg\b|🇫🇷/iu, ['巴黎', 48.857, 2.352]],
-  [/zurich|苏黎世|瑞士|🇨🇭/iu, ['苏黎世', 47.377, 8.542]],
-  [/helsinki|赫尔辛基|芬兰|🇫🇮/iu, ['赫尔辛基', 60.17, 24.938]],
-  [/poznan|poznań|波兹南|波兰|🇵🇱/iu, ['波兹南', 52.407, 16.925]],
-  [/madrid|马德里|西班牙|🇪🇸/iu, ['马德里', 40.417, -3.704]],
-  [/milan|米兰|意大利|🇮🇹/iu, ['米兰', 45.464, 9.19]],
-  [/sydney|悉尼|🇦🇺/iu, ['悉尼', -33.869, 151.209]],
-  [/mumbai|孟买|🇮🇳/iu, ['孟买', 19.076, 72.878]],
-  [/são paulo|sao paulo|圣保罗|🇧🇷/iu, ['圣保罗', -23.55, -46.633]],
-  [/stockholm|斯德哥尔摩|🇸🇪/iu, ['斯德哥尔摩', 59.329, 18.069]],
-  [/istanbul|伊斯坦布尔|🇹🇷/iu, ['伊斯坦布尔', 41.008, 28.978]],
-  [/dubai|迪拜|🇦🇪/iu, ['迪拜', 25.204, 55.27]],
+  [/amsterdam|阿姆斯特丹|荷兰|\bnl\b|🇳🇱/iu, ['Amsterdam', 52.367, 4.904]],
+  [/frankfurt|法兰克福|德国|hetzner|\bfra\b|\bde\b|🇩🇪/iu, ['Frankfurt', 50.11, 8.682]],
+  [/london|伦敦|英国|\blhr\b|\buk\b|\bgb\b|🇬🇧/iu, ['London', 51.507, -0.128]],
+  [/osaka|大阪|\bkix\b/iu, ['Osaka', 34.694, 135.502]],
+  [/tokyo|东京|日本|\btyo\b|\bjp\b|🇯🇵/iu, ['Tokyo', 35.676, 139.65]],
+  [/singapore|新加坡|狮城|\bsg\b|🇸🇬/iu, ['Singapore', 1.352, 103.819]],
+  [/hong[ -]?kong|香港|\bhkg?\b|🇭🇰/iu, ['Hong Kong', 22.319, 114.169]],
+  [/taipei|台北|台湾|\btpe\b|🇹🇼/iu, ['Taipei', 25.033, 121.565]],
+  [/seoul|首尔|韩国|\bicn\b|🇰🇷/iu, ['Seoul', 37.566, 126.978]],
+  [/shanghai|上海/iu, ['Shanghai', 31.23, 121.473]],
+  [/beijing|北京/iu, ['Beijing', 39.904, 116.407]],
+  [/guangdong|guangzhou|广东|广州/iu, ['Guangzhou', 23.129, 113.264]],
+  [/oregon|portland|俄勒冈/iu, ['Portland', 45.52, -122.68]],
+  [/virginia|ashburn|弗吉尼亚/iu, ['Ashburn', 39.04, -77.48]],
+  [/los angeles|洛杉矶|美西|\blax\b/iu, ['Los Angeles', 34.052, -118.244]],
+  [/san jose|圣何塞|\bsjc\b/iu, ['San Jose', 37.338, -121.886]],
+  [/newark|纽瓦克|\bewr\b/iu, ['Newark', 40.736, -74.172]],
+  [/new york|纽约|美东|\bnyc\b/iu, ['New York', 40.713, -74.006]],
+  [/seattle|西雅图/iu, ['Seattle', 47.606, -122.332]],
+  [/dallas|达拉斯|\bdfw\b/iu, ['Dallas', 32.777, -96.797]],
+  [/toronto|多伦多|\byyz\b|🇨🇦/iu, ['Toronto', 43.653, -79.383]],
+  [/paris|巴黎|法国|\bcdg\b|🇫🇷/iu, ['Paris', 48.857, 2.352]],
+  [/zurich|苏黎世|瑞士|🇨🇭/iu, ['Zurich', 47.377, 8.542]],
+  [/helsinki|赫尔辛基|芬兰|🇫🇮/iu, ['Helsinki', 60.17, 24.938]],
+  [/poznan|poznań|波兹南|波兰|🇵🇱/iu, ['Poznan', 52.407, 16.925]],
+  [/madrid|马德里|西班牙|🇪🇸/iu, ['Madrid', 40.417, -3.704]],
+  [/milan|米兰|意大利|🇮🇹/iu, ['Milan', 45.464, 9.19]],
+  [/sydney|悉尼|🇦🇺/iu, ['Sydney', -33.869, 151.209]],
+  [/mumbai|孟买|🇮🇳/iu, ['Mumbai', 19.076, 72.878]],
+  [/são paulo|sao paulo|圣保罗|🇧🇷/iu, ['Sao Paulo', -23.55, -46.633]],
+  [/stockholm|斯德哥尔摩|🇸🇪/iu, ['Stockholm', 59.329, 18.069]],
+  [/istanbul|伊斯坦布尔|🇹🇷/iu, ['Istanbul', 41.008, 28.978]],
+  [/dubai|迪拜|🇦🇪/iu, ['Dubai', 25.204, 55.27]],
 ]
 
 export const validCoords = (lat: unknown, lng: unknown) =>
   finite(lat) && finite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
 const place = ([city, lat, lng]: Place): Geo => ({ city, lat, lng })
+const englishRegions = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' })
+const shortEnglishRegions = new Intl.DisplayNames(['en'], { type: 'region', style: 'short', fallback: 'none' })
+
+export function countryNameEn(code?: string) {
+  const region = code?.trim().toUpperCase()
+  if (!region || !/^[A-Z]{2}$/.test(region) || region === 'ZZ') return ''
+  const names = region === 'HK' || region === 'MO' ? shortEnglishRegions : englishRegions
+  return names.of(region === 'UK' ? 'GB' : region) ?? ''
+}
+
+export function cityNameEn(city?: string) {
+  const label = city?.trim() ?? ''
+  if (label === '自定义坐标') return 'Custom'
+  if (label === '马赛') return 'Marseille'
+  if (label === '芝加哥') return 'Chicago'
+  return /\p{Script=Han}/u.test(label) ? (lookupCity(label)?.city ?? label) : label
+}
+
+export function formatGeoLocation(city?: string, countryCode?: string) {
+  const name = cityNameEn(city)
+  const country = countryNameEn(countryCode)
+  return name && country && name.toLowerCase() !== country.toLowerCase() &&
+    !name.toLowerCase().endsWith(', ' + country.toLowerCase())
+    ? `${name}, ${country}`
+    : name || country
+}
 
 export function cityRules(text: string) {
   return text.split(/\r?\n/).flatMap((line) => {
@@ -52,7 +78,7 @@ export function cityRules(text: string) {
     const lat = Number(latStr)
     const lng = Number(lngStr)
     return keyword && city && latStr && lngStr && validCoords(lat, lng)
-      ? [{ keyword: keyword.toLowerCase(), city, lat, lng }]
+      ? [{ keyword: keyword.toLowerCase(), city: cityNameEn(city), lat, lng }]
       : []
   })
 }
@@ -66,7 +92,7 @@ export function lookupCity(text: string, rules: ReturnType<typeof cityRules> = [
 
 export function nodeGeo(node: Node, meta: NodeMeta | undefined, rules: ReturnType<typeof cityRules>) {
   if (meta && finite(meta.lat) && finite(meta.lng) && validCoords(meta.lat, meta.lng)) {
-    return { city: meta.city || lookupCity(node.name, rules)?.city || '自定义坐标', lat: meta.lat, lng: meta.lng }
+    return { city: cityNameEn(meta.city) || lookupCity(node.name, rules)?.city || 'Custom', lat: meta.lat, lng: meta.lng }
   }
   const inferred = lookupCity(meta?.city ?? '', rules) ?? lookupCity(node.name, rules)
   const code = str(node.country).toUpperCase()
@@ -82,7 +108,7 @@ export function nodeGeo(node: Node, meta: NodeMeta | undefined, rules: ReturnTyp
         ]
   const geo =
     inferred ?? lookupCity(hub || '') ?? (Object.hasOwn(capitals, code) ? place(capitals[code]) : undefined)
-  return geo && meta?.city ? { ...geo, city: meta.city } : geo
+  return geo && meta?.city ? { ...geo, city: cityNameEn(meta.city) } : geo
 }
 
 export function readMeta(text: string): MetaMap {
@@ -131,39 +157,39 @@ export function greatCircle(a: Vector, b: Vector, t: number): Vector {
 }
 
 const cityCodes: Record<string, string> = {
-  阿姆斯特丹: 'AMS',
-  法兰克福: 'FRA',
-  伦敦: 'LON',
-  大阪: 'KIX',
-  东京: 'TYO',
-  新加坡: 'SIN',
-  香港: 'HKG',
-  台北: 'TPE',
-  首尔: 'ICN',
-  上海: 'SHA',
-  北京: 'PEK',
-  广州: 'CAN',
-  波特兰: 'PDX',
-  阿什本: 'IAD',
-  洛杉矶: 'LAX',
-  圣何塞: 'SJC',
-  纽瓦克: 'EWR',
-  纽约: 'NYC',
-  西雅图: 'SEA',
-  达拉斯: 'DFW',
-  多伦多: 'YYZ',
-  巴黎: 'CDG',
-  苏黎世: 'ZRH',
-  赫尔辛基: 'HEL',
-  波兹南: 'POZ',
-  马德里: 'MAD',
-  米兰: 'MIL',
-  悉尼: 'SYD',
-  孟买: 'BOM',
-  圣保罗: 'SAO',
-  斯德哥尔摩: 'ARN',
-  伊斯坦布尔: 'IST',
-  迪拜: 'DXB',
+  'Amsterdam': 'AMS',
+  'Frankfurt': 'FRA',
+  'London': 'LON',
+  'Osaka': 'KIX',
+  'Tokyo': 'TYO',
+  'Singapore': 'SIN',
+  'Hong Kong': 'HKG',
+  'Taipei': 'TPE',
+  'Seoul': 'ICN',
+  'Shanghai': 'SHA',
+  'Beijing': 'PEK',
+  'Guangzhou': 'CAN',
+  'Portland': 'PDX',
+  'Ashburn': 'IAD',
+  'Los Angeles': 'LAX',
+  'San Jose': 'SJC',
+  'Newark': 'EWR',
+  'New York': 'NYC',
+  'Seattle': 'SEA',
+  'Dallas': 'DFW',
+  'Toronto': 'YYZ',
+  'Paris': 'CDG',
+  'Zurich': 'ZRH',
+  'Helsinki': 'HEL',
+  'Poznan': 'POZ',
+  'Madrid': 'MAD',
+  'Milan': 'MIL',
+  'Sydney': 'SYD',
+  'Mumbai': 'BOM',
+  'Sao Paulo': 'SAO',
+  'Stockholm': 'ARN',
+  'Istanbul': 'IST',
+  'Dubai': 'DXB',
 }
 export function withPopCodes<T extends { node: Node; geo: Geo }>(items: T[]) {
   const codes = items.map(

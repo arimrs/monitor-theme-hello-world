@@ -17,7 +17,7 @@ import { currency, expiryLabel, type Finance } from '../lib/finance'
 import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass'
 import { asnFor, latencyText, meanLatency, type Probe } from '../lib/mesh'
 import { amount, bytes, duration, finite, flag, lastSeenAgo, percentage, str } from '../lib/protocol'
-import type { MetaMap, Node, NodeMeta } from '../lib/types'
+import type { BillingVisibility, MetaMap, Node, NodeMeta } from '../lib/types'
 import { NodeFinance } from './FinanceSummaryBar'
 import { LatencyStrips } from './LatencyStrips'
 import { Bar, Chip, Glass } from './UI'
@@ -165,6 +165,9 @@ export const NodeCard = memo(function NodeCard({
   node,
   meta,
   data,
+  location,
+  canShowFinance,
+  canShowExpiry,
   probes,
   onOpen,
   onLookingGlass,
@@ -174,10 +177,11 @@ export const NodeCard = memo(function NodeCard({
   compared,
   toggleCompare,
   compareDisabled,
-}: {
+}: BillingVisibility & {
   node: Node
   meta?: NodeMeta
   data: Finance
+  location?: string
   probes?: Probe[]
   rules: ReturnType<typeof parseCardLatencyRules>
   nodes: Node[]
@@ -208,7 +212,7 @@ export const NodeCard = memo(function NodeCard({
           <div className="node-tags">
             <AsnBadge node={node} meta={meta} />
             {str(node.group) && <Chip>{str(node.group)}</Chip>}
-            {meta?.city && <small>{meta.city}</small>}
+            {location && <small className="geo-label" title={location}>{location}</small>}
           </div>
         </div>
         <input
@@ -247,7 +251,7 @@ export const NodeCard = memo(function NodeCard({
           <LatencyStrips key={index} label={label} probe={probe} />
         ))}
       </div>
-      <NodeFinance data={data} />
+      <NodeFinance data={data} canShowFinance={canShowFinance} canShowExpiry={canShowExpiry} />
     </Glass>
   )
 })
@@ -255,12 +259,16 @@ export const NodeCard = memo(function NodeCard({
 export function NodeTable({
   nodes,
   meta,
+  locations,
   finance,
+  canShowFinance,
+  canShowExpiry,
   probes,
   onOpen,
-}: {
+}: BillingVisibility & {
   nodes: Node[]
   meta: MetaMap
+  locations: ReadonlyMap<string, string>
   finance: Map<string, Finance>
   probes: ReadonlyMap<string, Probe[]>
   onOpen: (node: Node) => void
@@ -279,8 +287,8 @@ export function NodeTable({
               '实时网速',
               '本月流量',
               '平均时延',
-              '续费 / 到期',
-              '剩余价值',
+              ...(canShowExpiry ? ['续费 / 到期'] : []),
+              ...(canShowFinance ? ['价格 / 周期', '剩余价值'] : []),
             ].map((label) => (
               <th key={label}>{label}</th>
             ))}
@@ -291,6 +299,7 @@ export function NodeTable({
             const id = String(node.id)
             const cost = finance.get(id)!
             const used = trafficForecast(node).used
+            const location = locations.get(id)
             return (
               <tr key={id}>
                 <th scope="row">
@@ -301,6 +310,7 @@ export function NodeTable({
                   <div className="node-tags">
                     <AsnBadge node={node} meta={meta[id]} />
                     {str(node.group) && <Chip>{node.group}</Chip>}
+                    {location && <small className="geo-label" title={location}>{location}</small>}
                   </div>
                 </th>
                 <td>
@@ -323,14 +333,17 @@ export function NodeTable({
                   )}
                 </td>
                 <td>{latencyText(meanLatency(probes.get(id)) ?? undefined)}</td>
-                <td>
+                {canShowExpiry && <td>
                   <span>{cost.expire || '—'}</span>
                   <small className="table-secondary">
                     {expiryLabel(cost.days)}
                     {cost.renew && ` · 续费 ${cost.renew}`}
                   </small>
-                </td>
-                <td>{cost.price > 0 && cost.fraction !== null ? currency(cost.remaining, cost.code) : '—'}</td>
+                </td>}
+                {canShowFinance && <>
+                  <td>{cost.price > 0 ? currency(cost.price, cost.code) : '—'} <small className="table-secondary">{cost.label}</small></td>
+                  <td>{cost.price > 0 && cost.fraction !== null ? currency(cost.remaining, cost.code) : '—'}</td>
+                </>}
               </tr>
             )
           })}

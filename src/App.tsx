@@ -47,7 +47,7 @@ import { parseCardLatencyRules } from './lib/cardLatency'
 import { lookingGlassPath, readPageRoute } from './lib/lookingGlass'
 import { asnFor, buildMesh, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
 import { financeTotals, nodeFinance, ratesFrom } from './lib/finance'
-import { readMeta } from './lib/geo'
+import { cityRules, formatGeoLocation, nodeGeo, readMeta } from './lib/geo'
 import { amount, byGroup, groups, str, UNGROUPED, type Group } from './lib/protocol'
 import { buildRouteMap } from './lib/routing'
 import type { Config, Id, Node, ThemeMode } from './lib/types'
@@ -382,10 +382,28 @@ export function App() {
   const [syncing, setSyncing] = useState(0)
   const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' : undefined
   const adminSyncSignatures = useRef(new Set<string>())
-  const config = useMemo(
-    () => ({ ...(monitor.initial.site ?? monitor.initial.config), ...siteChange, ...prefs, ...draft }),
-    [monitor.initial, siteChange, prefs, draft],
+  const siteConfig = useMemo(
+    () => ({ ...(monitor.initial.site ?? monitor.initial.config), ...siteChange }),
+    [monitor.initial, siteChange],
   )
+  const config = useMemo(
+    () => ({
+      ...siteConfig, ...prefs, ...draft,
+      ...(!admin && {
+        showFinanceBar: siteConfig.showFinanceBar,
+        publicShowFinance: siteConfig.publicShowFinance,
+        publicShowExpiry: siteConfig.publicShowExpiry,
+      }),
+    }),
+    [siteConfig, prefs, draft, admin],
+  )
+  const canShowFinance = admin || siteConfig.publicShowFinance
+  const canShowExpiry = admin || siteConfig.publicShowExpiry
+  const billingVisibility = { canShowFinance, canShowExpiry }
+  const availableSorts = sortOptions.filter(([key]) =>
+    key === 'value' ? canShowFinance : key === 'expiry' ? canShowExpiry : true,
+  )
+  const activeSort = availableSorts.some(([key]) => key === sort) ? sort : 'hub'
   const accounting = useTrafficLedger(
     (!admin ? prefs.trafficLedgerJson : undefined) ??
       siteChange.trafficLedgerJson ??
@@ -412,6 +430,14 @@ export function App() {
       ? '#0284c7'
       : accentColors[config.accentPreset] || accentColors.glacier
   const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
+  const locations = useMemo(() => {
+    const rules = cityRules(config.cityRulesText)
+    return new Map(nodes.map((node) => {
+      const id = String(node.id)
+      const city = nodeGeo(node, meta[id], rules)?.city ?? meta[id]?.city
+      return [id, formatGeoLocation(city, node.country)]
+    }))
+  }, [nodes, meta, config.cityRulesText])
   const siteMetaJson = siteChange.nodeMetaJson ?? monitor.initial.site?.nodeMetaJson
   const syncSignature =
     admin && monitor.loaded && nodes.length
@@ -492,7 +518,7 @@ export function App() {
   const mapping = useMemo(() => jsonObject(config.meshProbeMappingJson), [config.meshProbeMappingJson])
   const cardRules = useMemo(() => parseCardLatencyRules(config.cardLatencyRulesText), [config.cardLatencyRulesText])
   const lgUrls = useMemo(() => jsonObject(config.lookingGlassJson), [config.lookingGlassJson])
-  const fleetData = { nodes, meta, ledger, probes, links, mapping }
+  const fleetData = { nodes, meta, ledger, probes, links, mapping, ...billingVisibility }
   const visible = grouped.filter((node) => {
     const item = meta[String(node.id)]
     const peer = asnFor(node, item)
@@ -504,14 +530,14 @@ export function App() {
       str(node.public_remark),
       peer.asn,
       peer.org,
-      item?.city,
+      locations.get(String(node.id)),
     ]
       .filter(Boolean)
       .join(' ')
     return text.toLowerCase().includes(query.trim().toLowerCase())
   })
   const sortValue = (node: Node): number | null => {
-    switch (sort) {
+    switch (activeSort) {
       case 'cpu':
         return loadPercent(node)
       case 'memory':
@@ -528,8 +554,8 @@ export function App() {
         return null
     }
   }
-  if (sort !== 'hub') {
-    const ascending = sort === 'expiry' || sort === 'latency'
+  if (activeSort !== 'hub') {
+    const ascending = activeSort === 'expiry' || activeSort === 'latency'
     visible.sort((a, b) => {
       const x = sortValue(a),
         y = sortValue(b)
@@ -577,7 +603,7 @@ export function App() {
   const openLookingGlass = useCallback((id?: Id | null) => goTo(lookingGlassPath(id)), [goTo])
   const quickChange = useCallback((patch: Partial<Config>) => {
     setPrefs((current) => {
-      const next = { ...current, ...selectConfig(patch) }
+      const next = { ...current, ...selectConfig(patch, 'local') }
       try {
         saveLocal(next)
       } catch {
@@ -586,7 +612,8 @@ export function App() {
       return next
     })
   }, [])
-  const changeDraft = (patch: Partial<Config>) => setDraft((current) => ({ ...current, ...patch }))
+  const changeDraft = (patch: Partial<Config>) =>
+    setDraft((current) => ({ ...current, ...patch }))
   const closeStudio = () => {
     setStudio(false)
     setDraft({})
@@ -633,7 +660,7 @@ export function App() {
       if (patch.themeMode !== undefined) cacheSiteMode({ themeMode: patch.themeMode })
       acceptSitePatch(patch)
     } else {
-      const next = { ...prefs, ...patch }
+      const next = selectConfig({ ...prefs, ...patch }, 'local')
       saveLocal(next)
       setPrefs(next)
     }
@@ -652,6 +679,8 @@ export function App() {
     nodes: monitor.nodes,
     meta,
     finance: ledger.get(String(node.id))!,
+    location: locations.get(String(node.id)),
+    ...billingVisibility,
     config,
     probes,
     links,
@@ -751,7 +780,8 @@ export function App() {
                 stats={meshStats(buildMeshPairs(links), nodes.length)}
                 finance={financeTotals(grouped, meta, rates, config.baseCurrency)}
                 base={config.baseCurrency}
-                showFinance={config.showFinanceBar}
+                canShowFinance={config.showFinanceBar && canShowFinance}
+                canShowExpiry={config.showFinanceBar && canShowExpiry}
                 flat={config.globeMode === 'raster-flat'}
                 siteName={siteName}
                 group={groupSelection === null ? undefined : groupName}
@@ -811,7 +841,7 @@ export function App() {
                     <select
                       className="control"
                       aria-label="节点排序"
-                      value={sortOptions.some(([value]) => value === sort) ? sort : 'hub'}
+                      value={activeSort}
                       onChange={(event) => {
                         setSort(event.target.value)
                         try {
@@ -821,7 +851,7 @@ export function App() {
                         }
                       }}
                     >
-                      {sortOptions.map(([key, label]) => (
+                      {availableSorts.map(([key, label]) => (
                         <option key={key} value={key}>
                           {label}
                         </option>
@@ -864,13 +894,15 @@ export function App() {
               {!visible.length ? (
                 <EmptyNodes loaded={monitor.loaded} filtered={Boolean(query || groupSelection !== null)} />
               ) : config.defaultViewMode === 'table' ? (
-                <NodeTable nodes={visible} meta={meta} finance={ledger} probes={probes} onOpen={openNodeRecord} />
+                <NodeTable nodes={visible} meta={meta} locations={locations} finance={ledger} probes={probes} onOpen={openNodeRecord} {...billingVisibility} />
               ) : (
                 <div className="node-grid" data-density={config.cardDensity}>
                   {visible.map((node) => {
                     const id = String(node.id)
                     return (
                       <NodeCard
+                        {...billingVisibility}
+                        location={locations.get(id)}
                         key={id}
                         node={node}
                         meta={meta[id]}
@@ -936,7 +968,7 @@ export function App() {
             close={closeStudio}
             patch={changeDraft}
             save={save}
-            reset={() => setDraft({ ...defaults })}
+            reset={() => setDraft(selectConfig(defaults, admin ? 'site' : 'local'))}
             onCalibrate={setCalibrate}
             refreshMesh={() => setRefresh((value) => value + 1)}
           />

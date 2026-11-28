@@ -4,13 +4,56 @@ import {
   diagnosticCommand,
   diagnosticHost,
   diagnosticTools,
+  liveTaskPort,
+  liveTaskTarget,
   lookingGlassFromRemark,
   lookingGlassPath,
   readPageRoute,
   remarkWithoutLookingGlass,
   resolveLookingGlassUrl,
+  runLiveTask,
   safeLookingGlassUrl,
 } from '../lookingGlass'
+
+test('live tasks accept public unicast and FQDNs, blocking private and malformed targets', () => {
+  assert.equal(liveTaskTarget('1.1.1.1'), '1.1.1.1')
+  assert.equal(liveTaskTarget('[2606:4700::1111]'), '2606:4700::1111')
+  assert.equal(liveTaskTarget('Edge.Example.COM.'), 'edge.example.com.')
+  for (const input of [
+    ' localhost', 'localhost', 'example.com ', 'foo.local', 'foo.home.arpa', 'a_b.example.com', '-example.com',
+    'https://example.com', 'a.com;id', '127.0.0.1', '10.0.0.1', '169.254.169.254', '224.1.1.1', '100.100.100.200',
+    '168.63.129.16', '192.0.2.1', '::1', '::ffff:127.0.0.1', 'fc00::1', 'fe80::1', '2002:7f00:1::1',
+  ]) assert.equal(liveTaskTarget(input), undefined, input)
+})
+
+test('TCPing ports default to 443 and reject non-integers and values outside the port range', () => {
+  assert.equal(liveTaskPort(''), 443)
+  assert.equal(liveTaskPort('1'), 1)
+  assert.equal(liveTaskPort('65535'), 65535)
+  for (const input of ['0', '65536', '1.5', '1e2', '-1', '+1', ' 443', '443\n', '443;id'])
+    assert.equal(liveTaskPort(input), undefined, input)
+})
+
+test('live task client posts JSON and handles missing endpoints, static HTML and runner errors', async (t) => {
+  const request = { nodeId: 8, task: 'tcping', target: '1.1.1.1', port: 443 } as const
+  const controller = new AbortController()
+  const result = { ...request, ok: true, durationMs: 120, command: 'tcping 1.1.1.1 443', output: '4/4', exitCode: 0 }
+  const replies = [Response.json(result), new Response(null, { status: 404 }), new Response(null, { status: 501 }),
+    new Response('<html>Static theme</html>'), Response.json({ error: 'Source unavailable.' }, { status: 422 })]
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    assert.equal(path, '/api/lg/run')
+    assert.equal(init.method, 'POST')
+    assert.deepEqual(JSON.parse(String(init.body)), request)
+    assert.ok(init.signal instanceof AbortSignal)
+    const reply = replies.shift()
+    if (!reply) throw new TypeError('Network error')
+    return reply
+  })
+  assert.deepEqual(await runLiveTask(request, controller.signal), result)
+  for (let attempt = 0; attempt < 3; attempt++) assert.equal(await runLiveTask(request, controller.signal), undefined)
+  await assert.rejects(runLiveTask(request, controller.signal), { message: 'Source unavailable.' })
+  assert.equal(await runLiveTask(request, controller.signal), undefined)
+})
 
 test('reads case-insensitive LG remarks with bare host, HTTP(S), ports and IPv6', () => {
   assert.equal(lookingGlassFromRemark('[CT:Demo] [LG:lg.example.com]'), 'https://lg.example.com/')

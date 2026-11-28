@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { dragDeltaToViewDelta } from '../globe-renderer'
+import { clampGlobeZoom, dragDeltaToViewDelta, wheelZoomFactor } from '../globe-renderer'
 
 for (const mode of ['raster-globe', 'liquid-globe', 'nebula-globe', 'raster-flat'] as const) {
   test(mode + ' follows the cursor in both axes at the front of the projection', () => {
@@ -35,4 +35,15 @@ test('local drag scales with zoom on small and wide stages', () => {
       assert.ok(small.lon > 0 && small.lat > 0)
     }
   }
+})
+
+test('wheel zoom is smooth and bounded, with the same camera limits as pinch zoom', () => {
+  assert.equal(wheelZoomFactor(0), 1)
+  assert.ok(wheelZoomFactor(-30) > 1 && wheelZoomFactor(-30) < wheelZoomFactor(-80))
+  assert.ok(Math.abs(wheelZoomFactor(40) * wheelZoomFactor(-40) - 1) < 1e-9)
+  assert.equal(wheelZoomFactor(-5000), 1.35)
+  assert.equal(wheelZoomFactor(5000), 0.75)
+  assert.equal(clampGlobeZoom(0.4), 0.68)
+  assert.equal(clampGlobeZoom(3), 2.8)
+  assert.equal(clampGlobeZoom(1.25), 1.25)
 })

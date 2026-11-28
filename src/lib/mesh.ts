@@ -15,7 +15,7 @@ const hints: [RegExp, string, string?][] = [
   [/data\s*wave/i, 'Datawave', 'AS138997'],
   [/quick\s*srv/i, 'Quicksrv', 'AS49544'],
   [/light\s*layer/i, 'LightLayer', 'AS139317'],
-  [/^qde\b/i, 'WorldStream / QDE', 'AS49981'],
+  [/worldstream/i, 'Worldstream', 'AS49981'],
 ]
 
 export function normalizeAsn(value: unknown) {

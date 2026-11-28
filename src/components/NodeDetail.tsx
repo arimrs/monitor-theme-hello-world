@@ -4,7 +4,7 @@ import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass
 import { duration, finite, flag, str } from '../lib/protocol'
 import type { Finance } from '../lib/finance'
 import type { RouteTrace } from '../lib/routing'
-import type { Config, MetaMap, Node } from '../lib/types'
+import type { BillingVisibility, Config, MetaMap, Node } from '../lib/types'
 import { BackhaulTable } from './BackhaulSection'
 import { NodeFinance } from './FinanceSummaryBar'
 import { HistoryPanel } from './HistoryPanel'
@@ -13,11 +13,12 @@ import { AsnBadge, LiveGauges, LiveTraffic, NodeStatus } from './NodeList'
 import { RouteTracePanel } from './RouteTracePanel'
 import { Chip, Glass } from './UI'
 
-export type DetailProps = {
+export type DetailProps = BillingVisibility & {
   node: Node
   nodes: Node[]
   meta: MetaMap
   finance: Finance
+  location?: string
   probes: ReadonlyMap<string, Probe[]>
   links: MeshLink[]
   routes: ReadonlyMap<string, RouteTrace>
@@ -35,6 +36,9 @@ export function NodeDetail({
   nodes,
   meta,
   finance,
+  location,
+  canShowFinance,
+  canShowExpiry,
   probes,
   links,
   routes,
@@ -84,7 +88,7 @@ export function NodeDetail({
             <NodeStatus node={node} />
             <AsnBadge node={node} meta={nodeMeta} />
             {str(node.group) && <Chip>{str(node.group)}</Chip>}
-            {nodeMeta?.city && <Chip>{nodeMeta.city}</Chip>}
+            {location && <small className="geo-label" title={location}>{location}</small>}
           </div>
         </div>
         <div className="detail-actions">
@@ -127,10 +131,12 @@ export function NodeDetail({
             流量校准
           </button>
         </Glass>
-        <Glass className="detail-panel">
-          <h3>续费与剩余价值</h3>
-          <NodeFinance data={finance} full />
-        </Glass>
+        {(canShowFinance || canShowExpiry) && (
+          <Glass className="detail-panel detail-billing">
+            <h3>{canShowFinance && canShowExpiry ? '续费与剩余价值' : canShowFinance ? '价格与剩余价值' : '续费与到期'}</h3>
+            <NodeFinance data={finance} full canShowFinance={canShowFinance} canShowExpiry={canShowExpiry} />
+          </Glass>
+        )}
       </div>
       <HistoryPanel node={node} nodes={nodes} days={historyDays} tone={tone} kind="metrics" refresh={refresh} />
       <h3 className="detail-section-title">

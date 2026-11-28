@@ -89,13 +89,13 @@ function VisitorPing({ url }: { url: string }) {
     }
   }
   return (
-    <Glass className="lg-panel lg-visitor">
+    <Glass className="lg-panel lg-visitor" id="lg-http">
       <div className="lg-section-head">
         <div>
           <h2>
-            <Globe2 size={18} /> 访客直连测速
+            <Globe2 size={18} /> 访客 HTTP 测速
           </h2>
-          <p>浏览器 HTTP Ping · 5 次采样 · 计时至响应到达</p>
+          <p>{new URL(url).hostname} · 浏览器 HTTP Ping · 5 次采样</p>
         </div>
         <button className="control lg-primary" disabled={running || mixedContent} onClick={() => void run()}>
           <Play size={14} /> {running ? `测试中 ${samples.length}/${sampleCount}` : '开始测速'}
@@ -146,30 +146,19 @@ export function ExternalLookingGlass({ url }: { url?: string }) {
   const [tool, setTool] = useState<(typeof diagnosticTools)[number]>('ping')
   const [target, setTarget] = useState('')
   const [embedded, setEmbedded] = useState(false)
-  if (!url)
-    return (
-      <Glass className="lg-panel lg-unconfigured">
-        <h2>
-          <Globe2 size={19} /> 此节点尚未绑定外部 Looking Glass
-        </h2>
-        <p>在主题工坊的「保存设置」填写节点 ID 和公开地址，或在节点公开备注中添加 LG 标签。</p>
-        <code>{'{"1": "https://lg.example.com"}'}</code>
-        <code>{'[LG:https://lg.example.com]'}</code>
-      </Glass>
-    )
   const command = diagnosticCommand(tool, target)
-  const urlInfo = new URL(url)
-  const canEmbed = location.protocol !== 'https:' || urlInfo.protocol === 'https:'
+  const urlInfo = url ? new URL(url) : undefined
+  const canEmbed = !!urlInfo && (location.protocol !== 'https:' || urlInfo.protocol === 'https:')
   return (
     <div className="lg-external">
-      <VisitorPing url={url} />
-      <Glass className="lg-panel lg-command">
+      <VisitorPing url={url ?? location.origin + '/'} />
+      <Glass className="lg-panel lg-command" id="lg-command">
         <div className="lg-section-head">
           <div>
             <h2>
               <Terminal size={18} /> 命令生成器
             </h2>
-            <p>Linux 终端 · {urlInfo.host}</p>
+            <p>Linux 终端</p>
           </div>
         </div>
         <div className="lg-command-inputs">
@@ -185,7 +174,7 @@ export function ExternalLookingGlass({ url }: { url?: string }) {
             <input
               className="control"
               type="text"
-              placeholder={urlInfo.hostname}
+              placeholder={urlInfo?.hostname ?? 'example.com'}
               value={target}
               autoCapitalize="off"
               autoComplete="off"
@@ -200,16 +189,16 @@ export function ExternalLookingGlass({ url }: { url?: string }) {
         </div>
         <div className="lg-controls">
           <CopyButton text={command ?? ''}>复制命令</CopyButton>
-          <a href={url} className="control lg-primary" target="_blank" rel="noopener noreferrer">
+          {url && <a href={url} className="control lg-primary" target="_blank" rel="noopener noreferrer">
             打开外部 LG <ArrowUpRight size={14} />
-          </a>
+          </a>}
           {canEmbed && (
             <button className="control" aria-expanded={embedded} onClick={() => setEmbedded(!embedded)}>
               {embedded ? '关闭内嵌' : '内嵌打开'}
             </button>
           )}
         </div>
-        {embedded && (
+        {canEmbed && embedded && (
           <>
             <p className="lg-empty">如站点限制内嵌，可使用「打开外部 LG」。</p>
             <iframe
@@ -220,6 +209,7 @@ export function ExternalLookingGlass({ url }: { url?: string }) {
             />
           </>
         )}
+        {!url && <p className="lg-empty">此节点尚未配置外部 LG 地址。HTTP 测速使用当前站点。</p>}
       </Glass>
     </div>
   )
