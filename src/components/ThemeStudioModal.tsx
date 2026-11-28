@@ -695,7 +695,15 @@ export function ThemeStudioModal({
                 <p>
                   {admin
                     ? '站点保存生效后，访客仍可使用自己的显示偏好。'
-                    : '偏好保存在当前浏览器。登录管理员账号后可以保存站点设置。'}
+                    : (
+                        <>
+                          偏好保存在当前浏览器。
+                          <a href="/admin/" style={{ color: 'var(--accent)', marginLeft: 4 }}>
+                            登录管理员账号 ↗
+                          </a>{' '}
+                          后可以保存站点设置。
+                        </>
+                      )}
                 </p>
               </div>
               <Chip tone="violet">{admin ? 'Hub' : '本机'}</Chip>

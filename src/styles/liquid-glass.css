@@ -191,6 +191,7 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .icon-button:hover, .control:hover, .studio-button:hover { border-color: var(--accent-line); color: var(--ink); }
 .icon-button[aria-pressed="true"], .control[aria-pressed="true"] { color: var(--accent-ink); background-color: var(--accent-soft); }
 .studio-button { color: var(--accent-ink); white-space: nowrap; background: var(--accent-soft); border-color: var(--accent-line); padding: 0 12px; font-size: 13px; }
+.admin-entry { text-decoration: none; white-space: nowrap; padding: 0 11px; font-size: 13px; }
 .quick-mobile { display: none; }
 .quick-menu { z-index: 15; width: 250px; position: absolute; right: 0; top: calc(100% + 10px); padding: 14px; display: grid; gap: 10px; background: var(--surface-solid); }
 .quick-menu .mode-select { width: 100%; }
@@ -614,8 +615,8 @@ input { accent-color: var(--accent); }
   .quick-tone { display: none; }
   .quick-mobile { display: inline-flex; }
   .quick-dock > .icon-button { min-width: 30px; min-height: 32px; padding: 0; }
-  .studio-button { padding: 0 7px; font-size: 11px; min-height: 32px; }
-  .studio-button svg { width: 13px; }
+  .studio-button, .admin-entry { padding: 0 7px; font-size: 11px; min-height: 32px; gap: 4px; }
+  .studio-button svg, .admin-entry svg { width: 13px; }
   .overview { margin-top: 11px; }
   .stat { padding-inline: 8px; }
   .stat-label { font-size: 10px; gap: 5px; }

@@ -26,6 +26,7 @@ import {
   Search,
   SlidersHorizontal,
   Sun,
+  Wrench,
 } from 'lucide-react'
 import { useMonitor } from './lib/api'
 import { accentColors } from './lib/accents'
@@ -103,11 +104,13 @@ function useTone(mode: ThemeMode) {
 function QuickDock({
   config,
   tone,
+  admin,
   onChange,
   onStudio,
 }: {
   config: Config
   tone: 'light' | 'dark'
+  admin: boolean
   onChange: (patch: Partial<Config>) => void
   onStudio: () => void
 }) {
@@ -170,6 +173,10 @@ function QuickDock({
         <SlidersHorizontal size={16} />
         <span>主题工坊</span>
       </button>
+      <a className="control admin-entry" href="/admin/" title={admin ? '进入后台' : '登录后台'}>
+        <Wrench size={15} />
+        <span>{admin ? '进入后台' : '登录'}</span>
+      </a>
       {open && (
         <Glass className="quick-menu">
           <div className="input-label">地球模式</div>
@@ -214,6 +221,7 @@ function QuickDock({
 function AppHeader({
   config,
   tone,
+  admin,
   onChange,
   onStudio,
   onNavigate,
@@ -224,6 +232,7 @@ function AppHeader({
 }: {
   config: Config
   tone: 'light' | 'dark'
+  admin: boolean
   onChange: (patch: Partial<Config>) => void
   onStudio: () => void
   onNavigate: (hash?: string) => void
@@ -284,7 +293,7 @@ function AppHeader({
             </a>
           )}
         </nav>
-        <QuickDock config={config} tone={tone} onChange={onChange} onStudio={onStudio} />
+        <QuickDock config={config} tone={tone} admin={admin} onChange={onChange} onStudio={onStudio} />
       </div>
     </header>
   )
@@ -294,6 +303,9 @@ export function App() {
   const raw = useMonitor()
   const [preview, setPreview] = useState(readCalibrations)
   const admin = raw.me.authed === true
+  useEffect(() => {
+    if (raw.me.public_page === false && !admin) location.href = '/admin/'
+  }, [raw.me.public_page, admin])
   const nodes = useMemo(
     () =>
       admin
@@ -689,6 +701,7 @@ export function App() {
       <AppHeader
         config={config}
         tone={tone}
+        admin={admin}
         onChange={quickChange}
         onStudio={() => setStudio(true)}
         onNavigate={(hash) => navigate(null, hash)}
