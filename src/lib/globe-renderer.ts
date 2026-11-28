@@ -42,18 +42,18 @@ export type View = {
 const rad = Math.PI / 180
 const tau = Math.PI * 2
 const tones: Record<string, string> = {
-  green: '#4de4af',
-  cyan: '#73dffa',
-  amber: '#ffbd75',
-  rose: '#f98ab5',
-  red: '#ff6388',
+  green: '#22f3a8',
+  cyan: '#38e0ff',
+  amber: '#ffb84d',
+  rose: '#ff6ca8',
+  red: '#ff4d6d',
 }
 const darkTones: Record<string, string> = {
   green: '#007253',
-  cyan: '#076e8b',
-  amber: '#a04700',
-  rose: '#a92560',
-  red: '#a70d3a',
+  cyan: '#0369a1',
+  amber: '#b45309',
+  rose: '#be185d',
+  red: '#be123c',
 }
 
 const arcCache = new WeakMap<Geo, WeakMap<Geo, Vector[]>>()
@@ -420,15 +420,22 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     arcHits.push({ points, link })
     const tone = latencyColor(link.probe.latest, link.probe.loss)
     const color = (light ? darkTones : tones)[tone]
+    const arcAlpha = hovered ? 1 : view.hover ? 0.24 : view.detailed ? 0.94 : 0.86
+    const arcWidth = hovered ? 3.2 : hasDetour ? 2.1 : 1.9
+    if (tone === 'red') ctx.setLineDash([4, 4])
+    // High-contrast backing halo so routes stay razor-sharp over bright land or ocean
+    ctx.strokeStyle = light ? '#ffffffd8' : '#040d1acc'
+    ctx.globalAlpha = arcAlpha * 0.72
+    ctx.lineWidth = arcWidth + 2.0
+    stroke(ctx, points)
     ctx.strokeStyle = color
     ctx.fillStyle = color
-    ctx.globalAlpha = hovered ? 1 : view.hover ? 0.16 : view.detailed ? 0.82 : 0.52
-    ctx.lineWidth = hovered ? 2.6 : hasDetour ? 1.35 : 1.15
+    ctx.globalAlpha = arcAlpha
+    ctx.lineWidth = arcWidth
     if (hovered) {
       ctx.shadowColor = color
-      ctx.shadowBlur = 7
+      ctx.shadowBlur = 9
     }
-    if (tone === 'red') ctx.setLineDash([3, 4])
     stroke(ctx, points)
     ctx.shadowBlur = 0
     ctx.setLineDash([])
@@ -443,11 +450,19 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     const step = Math.floor(((timePhase * 0.19 + index * 0.173) % 1) * points.length)
     const tip = points[step]
     if (tip && link.probe.latest !== null) {
-      ctx.globalAlpha = view.hover && !hovered ? 0.25 : 1
-      disc(ctx, tip.x, tip.y, hovered ? 2.7 : 1.65)
+      ctx.globalAlpha = view.hover && !hovered ? 0.3 : 1
+      ctx.fillStyle = light ? '#ffffff' : '#040d1a'
+      disc(ctx, tip.x, tip.y, hovered ? 4.8 : 3.5)
+      ctx.fillStyle = color
+      disc(ctx, tip.x, tip.y, hovered ? 3.4 : 2.3)
       if (hovered && link.reverse?.latest != null) {
         const returning = points[points.length - 1 - step]
-        if (returning) disc(ctx, returning.x, returning.y, 2.7)
+        if (returning) {
+          ctx.fillStyle = light ? '#ffffff' : '#040d1a'
+          disc(ctx, returning.x, returning.y, 4.8)
+          ctx.fillStyle = color
+          disc(ctx, returning.x, returning.y, 3.4)
+        }
       }
     }
     const visiblePoints = points.filter((p): p is Point => p !== null && bounds(p, 12))
@@ -500,50 +515,60 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     }
   }
   ctx.globalAlpha = 1
+  const topSafe = width <= 560 ? 96 : 54
+  const bottomSafe = 46
   const labelled: { x: number; y: number; width: number }[] = []
   for (const [index, position] of beaconLocations.entries()) {
     const { x, y, beam } = position
     const active = view.focus === String(beam.node.id)
     const color = active
-      ? '#38cfff'
+      ? '#38e0ff'
       : beam.node.online
         ? light
-          ? '#08795c'
-          : '#a4ffe2'
+          ? '#047857'
+          : '#22f3a8'
         : light
-          ? '#a63847'
-          : '#ff8d9d'
-    ctx.strokeStyle = color
+          ? '#be123c'
+          : '#ff5a79'
+    // High-contrast beacon: outer glow + dark/light contrast ring + bright core + specular center
     ctx.fillStyle = color
-    ctx.globalAlpha = 0.22
-    disc(ctx, x, y, active ? 12 : 7.4)
-    ctx.globalAlpha = 0.85
-    disc(ctx, x, y, active ? 4 : 2.7)
-    ctx.globalAlpha = 0.5
-    ctx.lineWidth = 0.85
+    ctx.globalAlpha = active ? 0.36 : 0.28
+    disc(ctx, x, y, active ? 15 : 10)
+    ctx.globalAlpha = 1
+    ctx.fillStyle = light ? '#ffffff' : '#040d1a'
+    disc(ctx, x, y, active ? 7.2 : 5.4)
+    ctx.fillStyle = color
+    disc(ctx, x, y, active ? 5.2 : 3.8)
+    ctx.fillStyle = '#ffffff'
+    ctx.globalAlpha = 0.9
+    disc(ctx, x, y, active ? 2.0 : 1.35)
+    ctx.strokeStyle = color
+    ctx.globalAlpha = active ? 0.85 : 0.65
+    ctx.lineWidth = active ? 1.5 : 1.1
     ctx.beginPath()
-    ctx.arc(x, y, active ? 9 : 5.6, 0, tau)
+    ctx.arc(x, y, active ? 10.5 : 7.2, 0, tau)
     ctx.stroke()
     if (motion && (nebula || active)) {
       const phase = (timePhase * 0.65 + index * 0.2) % 1
-      ctx.globalAlpha = (1 - phase) * 0.5
+      ctx.globalAlpha = (1 - phase) * 0.65
       ctx.beginPath()
-      ctx.arc(x, y, 7 + 13 * phase, 0, tau)
+      ctx.arc(x, y, 8 + 14 * phase, 0, tau)
       ctx.stroke()
     }
     if (!bounds(position, 7)) continue
     const right = x >= cx
     const asn = active && view.showAsn && beam.asn
+    const boxH = asn ? 26 : 18
     ctx.font = '600 11px "JetBrains Mono Variable", "Inter Variable", sans-serif'
     const labelWidth =
       Math.max(Math.min(125, ctx.measureText(beam.pop).width), asn ? ctx.measureText(asn).width : 0) + 14
-    const labelX = Math.round(Math.max(4, Math.min(width - labelWidth - 4, right ? x + 17 : x - 17 - labelWidth)))
-    const labelY = [0, -29, 29, -58, 58, -87, 87]
+    const labelX = Math.round(Math.max(6, Math.min(width - labelWidth - 6, right ? x + 18 : x - 18 - labelWidth)))
+    const labelY = [0, 29, -29, 58, -58, 87, -87]
       .map((dy) => Math.round(y + dy - 12))
       .find(
         (top) =>
-          top > 6 &&
-          top < height - 30 &&
+          top >= topSafe &&
+          top <= height - bottomSafe - boxH &&
           !beaconLocations.some(
             (p) =>
               p.x > labelX - 7 && p.x < labelX + labelWidth + 7 && p.y > top - 7 && p.y < top + (asn ? 33 : 25),
@@ -554,20 +579,21 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
           ),
       )
     if (labelY === undefined) continue
-    position.label = { x: labelX, y: labelY, width: labelWidth, height: asn ? 26 : 18 }
+    position.label = { x: labelX, y: labelY, width: labelWidth, height: boxH }
     labelled.push(position.label)
-    ctx.globalAlpha = 0.65
-    ctx.strokeStyle = grid
+    ctx.globalAlpha = 0.8
+    ctx.strokeStyle = light ? '#334155' : '#94a3b8'
+    ctx.lineWidth = 1
     ctx.beginPath()
     ctx.moveTo(x, y)
-    ctx.lineTo(right ? labelX : labelX + labelWidth, labelY + 11)
+    ctx.lineTo(right ? labelX : labelX + labelWidth, labelY + 10)
     ctx.stroke()
     ctx.globalAlpha = 1
-    ctx.fillStyle = light ? '#fffffff2' : '#0c1522f2'
-    ctx.strokeStyle = light ? '#94a3b855' : '#94a3b838'
-    ctx.lineWidth = 0.75
+    ctx.fillStyle = light ? '#fffffff8' : '#081120f5'
+    ctx.strokeStyle = active ? color : light ? '#64748b80' : '#7dd3fc55'
+    ctx.lineWidth = active ? 1.2 : 0.85
     ctx.beginPath()
-    ctx.roundRect(labelX, labelY, labelWidth, asn ? 26 : 18, 5)
+    ctx.roundRect(labelX, labelY, labelWidth, boxH, 5)
     ctx.fill()
     ctx.stroke()
     ctx.textAlign = 'left'
@@ -585,8 +611,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   let pillCount = 0
   for (const { text, point, color } of lineLabels) {
     const half = Math.ceil(ctx.measureText(text).width / 2 + 8)
-    const x = Math.round(Math.min(width - half - 3, Math.max(half + 3, point.x)))
-    const py = Math.round(point.y)
+    const x = Math.round(Math.min(width - half - 6, Math.max(half + 6, point.x)))
+    const py = Math.round(Math.max(topSafe + 12, Math.min(height - bottomSafe - 12, point.y)))
     if (
       !view.hover &&
       (pillCount >= (view.detailed ? 5 : 7) ||
@@ -597,9 +623,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
       continue
     labelled.push({ x: x - half, y: py - 10, width: half * 2 })
     pillCount++
-    ctx.fillStyle = light ? '#fffffff8' : '#0b1422f8'
+    ctx.fillStyle = light ? '#fffffff8' : '#07101ef8'
     ctx.strokeStyle = color
-    ctx.lineWidth = 0.9
+    ctx.lineWidth = 1.1
     ctx.beginPath()
     ctx.roundRect(x - half, py - 10, half * 2, 20, 8)
     ctx.fill()
@@ -656,7 +682,7 @@ function flatArc(from: Point, to: Point, center: number, span: number, steps = 3
 
 export function hitArc(x: number, y: number, arcs: ArcHit[]) {
   let best: MeshLink | undefined
-  let minimum = 7
+  let minimum = 11
   for (const { points, link } of arcs) {
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1],

@@ -218,7 +218,7 @@ export function GlobeCanvas({
 
       const { data, prefs, tone, accent, focus, hover } = current
       const flat = prefs.globeMode === 'raster-flat'
-      const autoRotate = !flat && prefs.globeAutoRotate
+      const autoRotate = !flat && prefs.globeAutoRotate && !focus
       const interacting = Boolean(interaction.current || pointers.current.size)
       let cameraAnimating = false
 
@@ -376,7 +376,7 @@ export function GlobeCanvas({
     const box = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - box.left,
       y = event.clientY - box.top
-    const near = hits.current.beacons.find((p) => Math.hypot(x - p.x, y - p.y) < 10)
+    const near = hits.current.beacons.find((p) => Math.hypot(x - p.x, y - p.y) < 15)
     const beacon = (
       near ??
       hits.current.beacons.find(
@@ -535,7 +535,7 @@ export function GlobeCanvas({
         onPointerCancel={end}
         onLostPointerCapture={end}
         onPointerLeave={() => setHover(undefined)}
-        style={{ cursor: hover ? 'pointer' : undefined }}
+        style={{ cursor: hover ? 'pointer' : 'grab' }}
       />
       <div className="stage-top">
         <div className="hud stage-switch" aria-label="拓扑视图">
