@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import manifest from '../../../theme.json'
+import pkg from '../../../package.json'
 import { applyConfigPatch, defaults, fields, loadConfig, resolveTone, saveConfig, selectConfig } from '../config'
 import { fits, validateManifest } from '../schema.mjs'
 
 test('complete manifest follows the hub contract and declares every editable setting exactly once', () => {
   assert.deepEqual(validateManifest(manifest), [])
   assert.equal(manifest.short, 'hello-world')
-  assert.equal(manifest.version, '1.0.0')
+  assert.equal(manifest.version, pkg.version)
   assert.equal(defaults.globeMode, 'liquid-globe')
   assert.equal(defaults.globeAutoRotate, false)
   assert.equal(defaults.accentPreset, 'glacier')

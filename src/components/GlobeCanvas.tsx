@@ -58,12 +58,15 @@ export function GlobeCanvas({
   const viewport = useRef<HTMLDivElement>(null)
   const resumeCanvas = useRef<() => void>(() => {})
   const position = useRef({ ...initialView })
+  const velocity = useRef({ lon: 0, lat: 0 })
+  const cameraTarget = useRef<{ lon: number; lat: number; zoom: number } | null>(null)
   const interaction = useRef<{
     pointer: number
     x: number
     y: number
     startX: number
     startY: number
+    time: number
     moved: boolean
   } | null>(null)
   const hits = useRef<ReturnType<typeof renderGlobe>>({ beacons: [], arcs: [] })
@@ -163,12 +166,11 @@ export function GlobeCanvas({
     if (!element || !host || !ctx) return
     let raf = 0
     let last = 0
-    let nextFrame = 0
     let width = 0
     let height = 0
     let dpr = 0
     let inView = true
-    let lastDraw: { state: typeof live.current; lon: number; lat: number; zoom: number } | undefined
+    let lastDraw: { state: typeof live.current; lon: number; lat: number; zoom: number; moving: boolean } | undefined
     const quiet = matchMedia('(prefers-reduced-motion: reduce)')
     const scale = () => {
       lastDraw = undefined
@@ -188,48 +190,95 @@ export function GlobeCanvas({
       raf = 0
       if (!canDraw()) return
       const view = position.current
+      const vel = velocity.current
+      const target = cameraTarget.current
       const current = live.current
-      const interactive =
-        Boolean(interaction.current) ||
-        (!current.matrix && current.prefs.globeMode !== 'raster-flat' && current.prefs.globeAutoRotate && !current.focus)
+      const dtMs = last > 0 ? Math.min(Math.max(time - last, 0), 50) : 16.667
+      const dt = dtMs / 1000
+      last = time
+
+      const { data, prefs, tone, accent, focus, hover } = current
+      const flat = prefs.globeMode === 'raster-flat'
+      let cameraAnimating = false
+
+      if (interaction.current) {
+        cameraAnimating = true
+      } else if (target) {
+        if (quiet.matches) {
+          view.lon = target.lon
+          view.lat = target.lat
+          view.zoom = target.zoom
+          cameraTarget.current = null
+        } else {
+          const alpha = 1 - Math.exp(-dt * 9.5)
+          const dLon = ((((target.lon - view.lon + 540) % 360) + 360) % 360) - 180
+          const dLat = target.lat - view.lat
+          const dZoom = target.zoom - view.zoom
+          view.lon += dLon * alpha
+          view.lat += dLat * alpha
+          view.zoom += dZoom * alpha
+          if (Math.abs(dLon) < 0.04 && Math.abs(dLat) < 0.04 && Math.abs(dZoom) < 0.0015) {
+            view.lon = target.lon
+            view.lat = target.lat
+            view.zoom = target.zoom
+            cameraTarget.current = null
+          } else {
+            cameraAnimating = true
+          }
+        }
+      } else {
+        if (!quiet.matches && (Math.abs(vel.lon) > 0.15 || Math.abs(vel.lat) > 0.15)) {
+          view.lon += vel.lon * dt
+          const nextLat = view.lat + vel.lat * dt
+          if (nextLat > 82 || nextLat < -82) {
+            view.lat = Math.max(-82, Math.min(82, nextLat))
+            vel.lat = 0
+          } else {
+            view.lat = nextLat
+          }
+          const decay = Math.exp(-dt * 4.6)
+          vel.lon *= decay
+          vel.lat *= decay
+          if (Math.abs(vel.lon) <= 0.15) vel.lon = 0
+          if (Math.abs(vel.lat) <= 0.15) vel.lat = 0
+          cameraAnimating = Math.abs(vel.lon) > 0 || Math.abs(vel.lat) > 0
+        } else if (!quiet.matches && !hover && !flat && prefs.globeAutoRotate && !focus) {
+          view.lon += dt * 2.1
+          cameraAnimating = true
+        }
+      }
+
+      view.lat = Math.max(-82, Math.min(82, view.lat))
+      view.lon = ((((view.lon + 180) % 360) + 360) % 360) - 180
+
       const dirty =
         lastDraw?.state !== current ||
         lastDraw.lon !== view.lon ||
         lastDraw.lat !== view.lat ||
-        lastDraw.zoom !== view.zoom
-      const interval = 1000 / (interactive ? 60 : 28)
-      const delta = Math.min(time - last, 50)
-      if (((dirty && !interactive) || time + 0.1 >= nextFrame) && width > 0 && height > 0) {
-        const { data, prefs, tone, accent, focus, hover } = current
-        const flat = prefs.globeMode === 'raster-flat'
-        if (!interaction.current && !quiet.matches && !hover) {
-          if (!flat && prefs.globeAutoRotate && !focus) view.lon += delta * 0.0021
-        }
-        view.lat = Math.max(-82, Math.min(82, view.lat))
-        view.lon = ((((view.lon + 180) % 360) + 360) % 360) - 180
+        lastDraw.zoom !== view.zoom ||
+        lastDraw.moving !== cameraAnimating
+      const animated =
+        !quiet.matches &&
+        (cameraAnimating || data.links.length > 0 || Boolean(focus) || prefs.globeMode === 'nebula-globe')
+
+      if ((animated || dirty) && width > 0 && height > 0) {
         if (dpr !== Math.min(devicePixelRatio || 1, 2)) scale()
-        const animated =
-          !quiet.matches &&
-          (data.links.length > 0 || Boolean(focus) || prefs.globeMode === 'nebula-globe')
-        if (animated || dirty) {
-          last = time
-          nextFrame = Math.max(time, nextFrame + interval)
-          lastDraw = { state: current, lon: view.lon, lat: view.lat, zoom: view.zoom }
-          hits.current = renderGlobe(ctx, data, {
-            ...view,
-            width,
-            height,
-            time,
-            mode: prefs.globeMode,
-            light: tone === 'light',
-            accent,
-            focus,
-            hover,
-            detailed: current.detailed,
-            motion: !quiet.matches,
-            showAsn: prefs.showAsnLabels,
-          })
-        }
+        lastDraw = { state: current, lon: view.lon, lat: view.lat, zoom: view.zoom, moving: cameraAnimating }
+        hits.current = renderGlobe(ctx, data, {
+          ...view,
+          width,
+          height,
+          time,
+          mode: prefs.globeMode,
+          light: tone === 'light',
+          accent,
+          focus,
+          hover,
+          detailed: current.detailed,
+          motion: !quiet.matches,
+          showAsn: prefs.showAsnLabels,
+          interactive: cameraAnimating,
+        })
       }
       resume()
     }
@@ -237,17 +286,22 @@ export function GlobeCanvas({
     size.observe(host)
     const intersection = new IntersectionObserver((entries) => {
       inView = entries[0]?.isIntersecting ?? true
+      if (inView) last = 0
       resume()
     })
     intersection.observe(host)
     scale()
     resumeCanvas.current = resume
-    document.addEventListener('visibilitychange', resume)
+    const onVisible = () => {
+      if (!document.hidden) last = 0
+      resume()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     resume()
     return () => {
       size.disconnect()
       intersection.disconnect()
-      document.removeEventListener('visibilitychange', resume)
+      document.removeEventListener('visibilitychange', onVisible)
       cancelAnimationFrame(raf)
     }
   }, [])
@@ -255,8 +309,19 @@ export function GlobeCanvas({
     resumeCanvas.current()
   }, [matrix])
 
+  const flyTo = (next: Partial<{ lon: number; lat: number; zoom: number }>) => {
+    velocity.current = { lon: 0, lat: 0 }
+    const base = cameraTarget.current ?? position.current
+    cameraTarget.current = {
+      lon: next.lon ?? base.lon,
+      lat: Math.max(-82, Math.min(82, next.lat ?? base.lat)),
+      zoom: Math.max(0.68, Math.min(2.5, next.zoom ?? base.zoom)),
+    }
+    resumeCanvas.current()
+  }
+
   const reset = () => {
-    position.current = config.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView }
+    flyTo(config.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView })
     setFocus(undefined)
     setViewMode('full')
     setHover(undefined)
@@ -264,6 +329,8 @@ export function GlobeCanvas({
   }
   const changeMode: Props['onChange'] = (patch) => {
     if (patch.globeMode === 'raster-flat' || (config.globeMode === 'raster-flat' && patch.globeMode)) {
+      cameraTarget.current = null
+      velocity.current = { lon: 0, lat: 0 }
       position.current =
         patch.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView }
     }
@@ -272,6 +339,8 @@ export function GlobeCanvas({
   const lastMode = useRef<Config['globeMode'] | undefined>(undefined)
   useEffect(() => {
     if (config.globeMode === 'raster-flat' || lastMode.current === 'raster-flat') {
+      cameraTarget.current = null
+      velocity.current = { lon: 0, lat: 0 }
       position.current =
         config.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView }
     }
@@ -279,7 +348,8 @@ export function GlobeCanvas({
   }, [config.globeMode])
 
   const zoom = (factor: number) => {
-    position.current.zoom = Math.max(0.68, Math.min(2.5, position.current.zoom * factor))
+    const base = cameraTarget.current ?? position.current
+    flyTo({ zoom: base.zoom * factor })
   }
   const lookup = (event: PointerEvent<HTMLCanvasElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
@@ -302,7 +372,7 @@ export function GlobeCanvas({
     setPeerId(undefined)
     setHover(undefined)
     const beacon = beacons.find((item) => String(item.node.id) === id)
-    if (center && beacon) position.current = { ...position.current, lon: beacon.geo.lng, lat: beacon.geo.lat }
+    if (center && beacon) flyTo({ lon: beacon.geo.lng, lat: beacon.geo.lat })
   }
   function selectPair(link: MeshLink, nodeId = String(link.source.id)) {
     setViewMode('fan')
@@ -313,11 +383,11 @@ export function GlobeCanvas({
       b = link.targetGeo
     if (a && b) {
       const [x, y, z] = greatCircle(unit(a.lat, a.lng), unit(b.lat, b.lng), 0.5)
-      position.current = {
-        ...initialView,
+      flyTo({
         lon: (Math.atan2(x, z) * 180) / Math.PI,
         lat: (Math.asin(Math.max(-1, Math.min(1, y))) * 180) / Math.PI,
-      }
+        zoom: initialView.zoom,
+      })
     }
   }
   function connect(id: string) {
@@ -335,15 +405,20 @@ export function GlobeCanvas({
   const begin = (event: PointerEvent<HTMLCanvasElement>) => {
     if (interaction.current || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
+    cameraTarget.current = null
+    velocity.current = { lon: 0, lat: 0 }
     interaction.current = {
       pointer: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       startX: event.clientX,
       startY: event.clientY,
+      time: performance.now(),
       moved: false,
     }
+    event.currentTarget.style.cursor = 'grabbing'
     setHover(undefined)
+    resumeCanvas.current()
   }
   const move = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = interaction.current
@@ -352,6 +427,8 @@ export function GlobeCanvas({
       return
     }
     if (drag.pointer !== event.pointerId) return
+    const now = performance.now()
+    const dt = Math.max(0.004, Math.min(0.08, (now - drag.time) / 1000))
     const x = event.clientX - drag.x,
       y = event.clientY - drag.y
     const moved = drag.moved || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 4
@@ -364,13 +441,25 @@ export function GlobeCanvas({
     })
     position.current.lon += delta.lon
     position.current.lat = Math.max(-82, Math.min(82, position.current.lat + delta.lat))
-    interaction.current = { ...drag, x: event.clientX, y: event.clientY, moved }
+    const instLon = Math.max(-240, Math.min(240, delta.lon / dt))
+    const instLat = Math.max(-180, Math.min(180, delta.lat / dt))
+    velocity.current = {
+      lon: velocity.current.lon * 0.45 + instLon * 0.55,
+      lat: velocity.current.lat * 0.45 + instLat * 0.55,
+    }
+    interaction.current = { ...drag, x: event.clientX, y: event.clientY, time: now, moved }
+    resumeCanvas.current()
   }
   const end = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = interaction.current
     if (!drag || drag.pointer !== event.pointerId) return
     interaction.current = null
+    event.currentTarget.style.cursor = ''
+    if (performance.now() - drag.time > 85) {
+      velocity.current = { lon: 0, lat: 0 }
+    }
     if (event.type !== 'pointerup' || drag.moved) return
+    velocity.current = { lon: 0, lat: 0 }
     const hit = lookup(event)
     if (hit?.beacon) connect(String(hit.beacon.node.id))
     else if (hit?.arc) selectPair(hit.arc)
@@ -380,16 +469,16 @@ export function GlobeCanvas({
   }
   const onKey = (event: KeyboardEvent<HTMLCanvasElement>) => {
     const directions: Record<string, [number, number]> = {
-      ArrowLeft: [8, 0],
-      ArrowRight: [-8, 0],
-      ArrowUp: [0, -8],
-      ArrowDown: [0, 8],
+      ArrowLeft: [10, 0],
+      ArrowRight: [-10, 0],
+      ArrowUp: [0, -10],
+      ArrowDown: [0, 10],
     }
     const direction = directions[event.key]
     if (direction) {
       event.preventDefault()
-      position.current.lon += direction[0]
-      position.current.lat += direction[1]
+      const base = cameraTarget.current ?? position.current
+      flyTo({ lon: base.lon + direction[0], lat: base.lat + direction[1] })
     } else if (event.key === '+' || event.key === '-') {
       event.preventDefault()
       zoom(event.key === '+' ? 1.15 : 0.87)

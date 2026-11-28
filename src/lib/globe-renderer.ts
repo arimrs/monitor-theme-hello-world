@@ -1,4 +1,4 @@
-import { geoDistance, geoEquirectangular, geoGraticule, geoOrthographic, geoPath } from 'd3-geo'
+import { geoEquirectangular, geoGraticule, geoOrthographic, geoPath } from 'd3-geo'
 import { shadedEarth } from './earth-relief'
 import { worldPolygons } from '../data/worldPolygons'
 import { worldDots } from '../data/worldDots'
@@ -35,6 +35,7 @@ export type View = {
   hover?: string
   motion: boolean
   showAsn: boolean
+  interactive?: boolean
 }
 
 const rad = Math.PI / 180
@@ -117,6 +118,9 @@ const geography = {
   ]),
 }
 const gridLines = geoGraticule().step([30, 15])()
+const worldDotVectors: Vector[] = Array.from({ length: worldDots.length / 2 }, (_, i) =>
+  unit(worldDots[i * 2], worldDots[i * 2 + 1]),
+)
 const surfaces = new WeakMap<HTMLCanvasElement, { key: string; canvas: HTMLCanvasElement }>()
 function drawEarth(
   ctx: CanvasRenderingContext2D,
@@ -124,22 +128,28 @@ function drawEarth(
   cx: number,
   cy: number,
   radius: number,
+  sinLon: number,
+  cosLon: number,
+  sinLat: number,
+  cosLat: number,
   texture?: ImageData,
 ) {
   const { width, height, mode, light } = view
   const flat = mode === 'raster-flat',
     raster = mode === 'raster-globe',
-    atmosphere = mode === 'nebula-globe'
+    atmosphere = mode === 'nebula-globe',
+    moving = Boolean(view.interactive)
   const key = [
     Boolean(texture),
+    moving ? 1 : 0,
     Math.round(width),
     Math.round(height),
     ctx.canvas.width,
     ctx.canvas.height,
     mode,
     light,
-    view.lon.toFixed(2),
-    view.lat.toFixed(2),
+    view.lon.toFixed(moving ? 1 : 2),
+    view.lat.toFixed(moving ? 1 : 2),
     Math.round(cx),
     Math.round(cy),
     view.zoom.toFixed(3),
@@ -147,9 +157,13 @@ function drawEarth(
   let cache = surfaces.get(ctx.canvas)
   if (!cache || key !== cache.key) {
     const surface = cache?.canvas ?? document.createElement('canvas')
-    surface.width = ctx.canvas.width
-    surface.height = ctx.canvas.height
+    if (surface.width !== ctx.canvas.width || surface.height !== ctx.canvas.height) {
+      surface.width = ctx.canvas.width
+      surface.height = ctx.canvas.height
+    }
     const g = surface.getContext('2d')!
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.clearRect(0, 0, surface.width, surface.height)
     g.scale(surface.width / width, surface.height / height)
     const projection = flat
       ? geoEquirectangular()
@@ -157,7 +171,7 @@ function drawEarth(
           .scale(mapScale(view) / rad)
           .translate([cx, cy + view.lat * mapScale(view)])
       : geoOrthographic().rotate([-view.lon, -view.lat]).scale(radius).translate([cx, cy])
-    const path = geoPath(projection.precision(0.45), g)
+    const path = geoPath(projection.precision(moving ? 1.2 : 0.45), g)
     if (!flat) {
       const halo = g.createRadialGradient(cx, cy, radius * 0.98, cx, cy, radius * 1.16)
       halo.addColorStop(0, '#74deffc0')
@@ -199,7 +213,7 @@ function drawEarth(
         g.globalAlpha = 0.55
       } else g.globalAlpha = 0.9
       g.drawImage(
-        shadedEarth(texture, view.lon, view.lat, radius * 2),
+        shadedEarth(texture, view.lon, view.lat, radius * 2, moving),
         cx - radius,
         cy - radius,
         radius * 2,
@@ -216,13 +230,18 @@ function drawEarth(
     g.stroke()
     if (raster) {
       g.fillStyle = light ? '#d6ffff' : '#b8fbff'
-      const center: [number, number] = [view.lon, view.lat]
-      for (let i = 0; i < worldDots.length; i += 2) {
-        const coord: [number, number] = [worldDots[i + 1], worldDots[i]]
-        if (geoDistance(center, coord) > Math.PI / 2) continue
-        const p = projection(coord)!
-        disc(g, p[0], p[1], Math.max(0.7, radius * 0.005))
+      const dotRadius = Math.max(0.7, radius * 0.005)
+      g.beginPath()
+      for (let i = 0; i < worldDotVectors.length; i++) {
+        const v = worldDotVectors[i]
+        const forward = v[2] * cosLon + v[0] * sinLon
+        if (v[1] * sinLat + forward * cosLat <= 0) continue
+        const px = cx + radius * (v[0] * cosLon - v[2] * sinLon)
+        const py = cy - radius * (v[1] * cosLat - forward * sinLat)
+        g.moveTo(px + dotRadius, py)
+        g.arc(px, py, dotRadius, 0, tau)
       }
+      g.fill()
       g.save()
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)
@@ -311,7 +330,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     p.x >= margin && p.x <= width - margin && p.y >= margin && p.y <= height - margin
 
   ctx.clearRect(0, 0, width, height)
-  drawEarth(ctx, view, cx, cy, radius, data.texture)
+  drawEarth(ctx, view, cx, cy, radius, sinLon, cosLon, sinLat, cosLat, data.texture)
   const beaconLocations: PositionedBeacon[] = data.beacons.flatMap((beam) => {
     const p = geoPoint(beam.geo)
     return p.z > 0.055 && bounds(p) ? [{ ...p, beam }] : []
