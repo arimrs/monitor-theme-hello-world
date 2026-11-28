@@ -22,7 +22,6 @@ import {
   List,
   Monitor,
   Moon,
-  Radar,
   Radio,
   Search,
   SlidersHorizontal,
@@ -41,13 +40,12 @@ import {
   saveConfig,
   saveLocal,
   selectConfig,
-  validateLookingGlassConfig,
 } from './lib/config'
 import { parseCardLatencyRules } from './lib/cardLatency'
-import { lookingGlassPath, readPageRoute } from './lib/lookingGlass'
-import { asnFor, buildMesh, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
+import { readPageRoute, siteBase } from './lib/routes'
+import { asnFor, buildFleetTopology, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
 import { financeTotals, nodeFinance, ratesFrom } from './lib/finance'
-import { cityRules, formatGeoLocation, nodeGeo, readMeta } from './lib/geo'
+import { formatGeoLocation, readMeta } from './lib/geo'
 import { amount, byGroup, groups, str, UNGROUPED, type Group } from './lib/protocol'
 import { buildRouteMap } from './lib/routing'
 import type { Config, Id, Node, ThemeMode } from './lib/types'
@@ -69,9 +67,6 @@ const CompareDrawer = lazy(() =>
 )
 const TrafficCalibration = lazy(() =>
   import('./components/TrafficCalibrateModal').then(({ TrafficCalibration }) => ({ default: TrafficCalibration })),
-)
-const LookingGlass = lazy(() =>
-  import('./components/LookingGlass').then(({ LookingGlass }) => ({ default: LookingGlass })),
 )
 const sortKey = 'hello-world:sort'
 const themeModes: { value: ThemeMode; label: string; icon: typeof Moon }[] = [
@@ -222,7 +217,6 @@ function AppHeader({
   onChange,
   onStudio,
   onNavigate,
-  onLookingGlass,
   page,
   active,
   hasBackhaul,
@@ -233,7 +227,6 @@ function AppHeader({
   onChange: (patch: Partial<Config>) => void
   onStudio: () => void
   onNavigate: (hash?: string) => void
-  onLookingGlass: () => void
   page: ReturnType<typeof readPageRoute>['page']
   active: string
   hasBackhaul: boolean
@@ -245,7 +238,7 @@ function AppHeader({
       <div className="header-inner">
         <a
           className="brand"
-          href="/"
+          href={siteBase}
           aria-label={siteName + ' 首页'}
           onClick={(event) => {
             if (!event.metaKey && !event.ctrlKey) {
@@ -254,13 +247,13 @@ function AppHeader({
             }
           }}
         >
-          <img src="/favicon.svg" alt="" width="35" height="35" />
+          <img src={siteBase + 'favicon.svg'} alt="" width="35" height="35" />
           <span>{siteName}</span>
         </a>
         <nav aria-label="主导航" className="main-nav">
           <a
             className={page === 'fleet' && active === '#overview' ? 'current' : ''}
-            href="/#overview"
+            href={siteBase + '#overview'}
             onClick={(event) => {
               event.preventDefault()
               jump('#overview')
@@ -270,7 +263,7 @@ function AppHeader({
           </a>
           <a
             className={page === 'fleet' && active === '#fleet' ? 'current' : ''}
-            href="/#fleet"
+            href={siteBase + '#fleet'}
             onClick={(event) => {
               event.preventDefault()
               jump('#fleet')
@@ -281,7 +274,7 @@ function AppHeader({
           {hasBackhaul && (
             <a
               className={page === 'fleet' && active === '#backhaul' ? 'current' : ''}
-              href="/#backhaul"
+              href={siteBase + '#backhaul'}
               onClick={(event) => {
                 event.preventDefault()
                 jump('#backhaul')
@@ -290,18 +283,6 @@ function AppHeader({
               <Radio size={15} /> 回程
             </a>
           )}
-          <a
-            className={page === 'lg' ? 'current' : ''}
-            aria-current={page === 'lg' ? 'page' : undefined}
-            href={lookingGlassPath()}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-              event.preventDefault()
-              onLookingGlass()
-            }}
-          >
-            <Radar size={15} /> Looking Glass
-          </a>
         </nav>
         <QuickDock config={config} tone={tone} onChange={onChange} onStudio={onStudio} />
       </div>
@@ -430,14 +411,6 @@ export function App() {
       ? '#0284c7'
       : accentColors[config.accentPreset] || accentColors.glacier
   const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
-  const locations = useMemo(() => {
-    const rules = cityRules(config.cityRulesText)
-    return new Map(nodes.map((node) => {
-      const id = String(node.id)
-      const city = nodeGeo(node, meta[id], rules)?.city ?? meta[id]?.city
-      return [id, formatGeoLocation(city, node.country)]
-    }))
-  }, [nodes, meta, config.cityRulesText])
   const siteMetaJson = siteChange.nodeMetaJson ?? monitor.initial.site?.nodeMetaJson
   const syncSignature =
     admin && monitor.loaded && nodes.length
@@ -474,10 +447,14 @@ export function App() {
   }, [syncSignature, siteMetaJson, acceptSitePatch])
   const rates = useMemo(() => ratesFrom(config.exchangeRatesJson), [config.exchangeRatesJson])
   const { probes, error: meshError } = useMeshData(monitor.nodes, config.meshRefreshSec, refresh)
-  const links = useMemo(
-    () => buildMesh(monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson),
+  const { links, geography } = useMemo(
+    () => buildFleetTopology(monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson),
     [monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson],
   )
+  const locations = useMemo(() => new Map(monitor.nodes.map((node) => {
+    const id = String(node.id)
+    return [id, formatGeoLocation(geography.get(id)?.city ?? meta[id]?.city, node.country)]
+  })), [monitor.nodes, geography, meta])
   const routes = useMemo(
     () => buildRouteMap(links, meta, config.routeHopsJson),
     [links, meta, config.routeHopsJson],
@@ -517,7 +494,6 @@ export function App() {
   )
   const mapping = useMemo(() => jsonObject(config.meshProbeMappingJson), [config.meshProbeMappingJson])
   const cardRules = useMemo(() => parseCardLatencyRules(config.cardLatencyRulesText), [config.cardLatencyRulesText])
-  const lgUrls = useMemo(() => jsonObject(config.lookingGlassJson), [config.lookingGlassJson])
   const fleetData = { nodes, meta, ledger, probes, links, mapping, ...billingVisibility }
   const visible = grouped.filter((node) => {
     const item = meta[String(node.id)]
@@ -580,7 +556,7 @@ export function App() {
   useEffect(() => {
     const node = route.id !== null ? monitor.nodes.find((node) => String(node.id) === route.id) : undefined
     const site = str(monitor.me.site_name)
-    document.title = [route.page === 'lg' ? 'Looking Glass' : '', node?.name, site, 'Hello World'].filter(Boolean).join(' · ')
+    document.title = [node?.name, site, 'Hello World'].filter(Boolean).join(' · ')
   }, [route, monitor.me.site_name, monitor.nodes])
 
   const goTo = useCallback((path: string, hash = '') => {
@@ -599,8 +575,7 @@ export function App() {
     })
   }, [])
   const navigate = (id: string | null, hash = '') =>
-    goTo(id !== null ? '/node/' + encodeURIComponent(id) : '/' + hash, hash)
-  const openLookingGlass = useCallback((id?: Id | null) => goTo(lookingGlassPath(id)), [goTo])
+    goTo(id !== null ? siteBase + 'node/' + encodeURIComponent(id) : siteBase + hash, hash)
   const quickChange = useCallback((patch: Partial<Config>) => {
     setPrefs((current) => {
       const next = { ...current, ...selectConfig(patch, 'local') }
@@ -621,7 +596,6 @@ export function App() {
   const save = async () => {
     if (draft.customAccentHex && !/^#[\da-f]{6}$/i.test(draft.customAccentHex))
       throw new Error('强调色请填写 # 开头的六位十六进制值')
-    if (draft.lookingGlassJson !== undefined) validateLookingGlassConfig(draft.lookingGlassJson)
     for (const key of [
       'nodeMetaJson',
       'meshProbeMappingJson',
@@ -687,7 +661,6 @@ export function App() {
     routes,
     tone,
     onCalibrate: () => setCalibrate(String(node.id)),
-    onLookingGlass: openLookingGlass,
     onSaveHops: saveHops,
     historyDays: monitor.me.history_days,
     refresh,
@@ -720,7 +693,6 @@ export function App() {
         onStudio={() => setStudio(true)}
         onNavigate={(hash) => navigate(null, hash)}
         page={route.page}
-        onLookingGlass={() => openLookingGlass()}
         active={active}
         siteName={siteName}
         hasBackhaul={config.showBackhaulSection}
@@ -732,27 +704,9 @@ export function App() {
             <div>{monitor.error}</div>
           </Glass>
         )}
-        {route.page === 'lg' ? (
-          <Suspense fallback={<Glass className="empty-state">正在打开 Looking Glass…</Glass>}>
-            <LookingGlass
-              id={route.id}
-              nodes={nodes}
-              loaded={monitor.loaded}
-              meta={meta}
-              probes={probes}
-              links={links}
-              routes={routes}
-              config={config}
-              mapping={mapping}
-              urls={lgUrls}
-              error={meshError}
-              refresh={refresh}
-              onNode={openLookingGlass}
-            />
-          </Suspense>
-        ) : route.page === 'node' ? (
+        {route.page === 'node' ? (
           activeNode ? (
-            <NodeDetail key={route.id} {...detailProps(activeNode)} onBack={() => navigate(null)} />
+            <NodeDetail key={route.id} {...detailProps(activeNode)} showPing={route.ping} onBack={() => navigate(null)} />
           ) : (
             <Glass className="empty-state">
               <Globe2 size={25} />
@@ -792,6 +746,7 @@ export function App() {
                 <GlobeCanvas
                   nodes={monitor.nodes}
                   meta={meta}
+                  geography={geography}
                   config={config}
                   links={links}
                   routes={routes}
@@ -915,7 +870,6 @@ export function App() {
                         data={ledger.get(id)!}
                         probes={probes.get(id)}
                         onOpen={openNode}
-                        onLookingGlass={openLookingGlass}
                       />
                     )
                   })}
@@ -940,12 +894,14 @@ export function App() {
       </main>
       <footer className="app-footer">
         <span>
-          <img src="/favicon.svg" alt="" /> Hello World
+          <img src={siteBase + 'favicon.svg'} alt="" /> Hello World
         </span>
         {config.footerText && <p>{config.footerText}</p>}
-        <a href="/admin">
-          管理面板 <ArrowUpRight size={14} />
-        </a>
+        {import.meta.env.BASE_URL === '/' && (
+          <a href="/admin">
+            管理面板 <ArrowUpRight size={14} />
+          </a>
+        )}
       </footer>
       {drawerNode && (
         <Drawer title="节点详情" close={() => setDrawer(null)} className="node-drawer">

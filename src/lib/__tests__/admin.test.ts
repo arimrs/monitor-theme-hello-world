@@ -72,7 +72,7 @@ test('discovery uses public IPv6 when IPv4 is private and falls back for a missi
     { ...nodes[1], ipv4: '10.0.0.2' },
   ]
   assert.deepEqual(await discoverNodes(fleet), {
-    meta: { '1': { city: 'Test City', lat: 0, lng: 0, asn: 'AS12345', asnOrg: 'Test Network' } },
+    meta: { '1': { city: 'Test City', lat: 0, lng: 0, geoSource: 'ip', asn: 'AS12345', asnOrg: 'Test Network' } },
     missed: ['Two'],
   })
   assert.equal(calls.length, 3)

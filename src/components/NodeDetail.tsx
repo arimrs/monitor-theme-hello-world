@@ -1,6 +1,6 @@
+import { useEffect, useRef } from 'react'
 import { ArrowLeft, ArrowUpRight, CircuitBoard, GitFork, Radio, Route } from 'lucide-react'
 import { asnFor, type MeshLink, type Probe } from '../lib/mesh'
-import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass'
 import { duration, finite, flag, str } from '../lib/protocol'
 import type { Finance } from '../lib/finance'
 import type { RouteTrace } from '../lib/routing'
@@ -26,7 +26,6 @@ export type DetailProps = BillingVisibility & {
   tone: 'light' | 'dark'
   historyDays: unknown
   onCalibrate: () => void
-  onLookingGlass: (id: Node['id']) => void
   onSaveHops?: (nextJson: string) => Promise<void> | void
   refresh: number
 }
@@ -47,20 +46,25 @@ export function NodeDetail({
   historyDays,
   refresh,
   quick,
+  showPing,
   onCalibrate,
-  onLookingGlass,
   onSaveHops,
   onPage,
   onBack,
 }: DetailProps & {
   quick?: boolean
+  showPing?: boolean
   onPage?: () => void
   onBack?: () => void
 }) {
+  const pingHistory = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (showPing) pingHistory.current?.scrollIntoView({ block: 'start' })
+  }, [showPing])
   const id = String(node.id)
   const nodeMeta = meta[id]
   const peer = asnFor(node, nodeMeta)
-  const remark = remarkWithoutLookingGlass(str(node.public_remark))
+  const remark = str(node.public_remark).replace(/\[\s*LG\s*:[^\]]*\]/gi, '').trim()
   const personalLinks = links.filter((link) => String(link.source.id) === id || String(link.target.id) === id)
   const specs = [
     ['处理器', str(node.cpu_name)],
@@ -92,13 +96,6 @@ export function NodeDetail({
           </div>
         </div>
         <div className="detail-actions">
-          <a className="control" href={lookingGlassPath(node.id)} onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-            event.preventDefault()
-            onLookingGlass(node.id)
-          }}>
-            <Route size={15} /> LG 诊断
-          </a>
           {quick && (
             <button className="control" onClick={onPage}>
               完整详情 <ArrowUpRight size={15} />
@@ -149,14 +146,16 @@ export function NodeDetail({
         probes={probes}
         mappingText={config.meshProbeMappingJson}
       />
-      <HistoryPanel
-        node={node}
-        nodes={nodes}
-        days={historyDays}
-        tone={tone}
-        mappingText={config.meshProbeMappingJson}
-        refresh={refresh}
-      />
+      <div className="ping-history" ref={pingHistory}>
+        <HistoryPanel
+          node={node}
+          nodes={nodes}
+          days={historyDays}
+          tone={tone}
+          mappingText={config.meshProbeMappingJson}
+          refresh={refresh}
+        />
+      </div>
       <h3 className="detail-section-title">
         <Route size={18} /> 路由绕路与城市跳点
       </h3>

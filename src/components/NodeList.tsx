@@ -14,7 +14,6 @@ import {
 import { categoryFor } from '../lib/backhaul'
 import { cardLatencyRows, type parseCardLatencyRules } from '../lib/cardLatency'
 import { currency, expiryLabel, type Finance } from '../lib/finance'
-import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass'
 import { asnFor, latencyText, meanLatency, type Probe } from '../lib/mesh'
 import { amount, bytes, duration, finite, flag, lastSeenAgo, percentage, str } from '../lib/protocol'
 import type { BillingVisibility, MetaMap, Node, NodeMeta } from '../lib/types'
@@ -170,7 +169,6 @@ export const NodeCard = memo(function NodeCard({
   canShowExpiry,
   probes,
   onOpen,
-  onLookingGlass,
   rules,
   nodes,
   mapping,
@@ -190,9 +188,8 @@ export const NodeCard = memo(function NodeCard({
   compareDisabled: boolean
   toggleCompare: (id: string) => void
   onOpen: (id: Node['id']) => void
-  onLookingGlass: (id: Node['id']) => void
 }) {
-  const remark = remarkWithoutLookingGlass(str(node.public_remark))
+  const remark = str(node.public_remark).replace(/\[\s*LG\s*:[^\]]*\]/gi, '').trim()
   const rows = useMemo(
     () => cardLatencyRows(rules, probes ?? [], (probe) => categoryFor(probe, node, nodes, mapping)),
     [rules, probes, node, nodes, mapping],
@@ -231,17 +228,6 @@ export const NodeCard = memo(function NodeCard({
       <div className="node-subtitle">
         <NodeStatus node={node} />
         {str(node.os) && <span title={str(node.os)}>{str(node.os)}</span>}
-        <a
-          className="card-lg"
-          href={lookingGlassPath(node.id)}
-          title="Looking Glass 诊断"
-          aria-label={`${node.name} Looking Glass 诊断`}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-            event.preventDefault()
-            onLookingGlass(node.id)
-          }}
-        >LG <ArrowUpRight size={11} /></a>
       </div>
       {remark && <p className="node-remark">{remark}</p>}
       <LiveGauges node={node} />

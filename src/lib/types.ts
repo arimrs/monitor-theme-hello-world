@@ -39,7 +39,6 @@ export type Config = {
   trafficLedgerJson: string
   showBackhaulSection: boolean
   cardLatencyRulesText: string
-  lookingGlassJson: string
   showMeshMatrix: boolean
   alertEnabled: boolean
   alertTitle: string
@@ -124,6 +123,7 @@ export type NodeMeta = {
   city?: string
   lat?: number
   lng?: number
+  geoSource?: 'manual' | 'ip'
   asn?: string
   asnOrg?: string
   renewDate?: string

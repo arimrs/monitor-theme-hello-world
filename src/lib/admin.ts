@@ -172,12 +172,16 @@ async function lookupIp(ip: string) {
         result.asn = asn
         if (asnOrg) result.asnOrg = asnOrg
       } else if (asnOrg && !result.asnOrg && (!asn || asn === result.asn)) result.asnOrg = asnOrg
-      if (city && !result.city) result.city = city
+      if (city && !result.city) {
+        result.city = city
+        result.geoSource = 'ip'
+      }
       const lat = finite(data.latitude) ? data.latitude : undefined
       const lng = finite(data.longitude) ? data.longitude : undefined
       if (result.lat === undefined && lat !== undefined && lng !== undefined && validCoords(lat, lng)) {
         result.lat = lat
         result.lng = lng
+        result.geoSource = 'ip'
       }
       if (result.asn && result.lat !== undefined) break
     } catch {

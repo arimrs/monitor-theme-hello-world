@@ -22,11 +22,12 @@ tar -xzf theme.tar.gz -C /opt/monitor/data/themes/hello-world
 | --- | --- |
 | `/` | 地球内拓扑与互联矩阵、舰队总览、节点列表、三网回程 |
 | `/node/:id` | 节点配置摘要、续费、实时资源及历史、回程与链路 |
+| `/node/:id?view=ping` | 直接定位至节点的历史 Ping 图表 |
 
 ## 拓扑与节点工具
 
 - 三种 3D 地球沿大圆弧绘制直连链路；2D 视图显示城市绕路。详情页提供逐跳城市时间线及双向测量数据。
-- 地球支持全网、扇出、骨干和 N×N 矩阵。固定节点后选择对端可查看 A ⇄ B。离屏缓存复用地表绘制结果。
+- 地球支持全网、扇出、骨干和 N×N 矩阵。选中链路可查看双向遥测，视角保持不变。可用滚轮或双指缩放，或开启每秒 10° 的自动旋转。
 - 节点列表支持筛选、排序、对比和 JSON 快照导出。详情与工坊支持流量和配额校准。Inter 与 JetBrains Mono 字体随包提供。
 
 ## 主题工坊
@@ -35,7 +36,7 @@ tar -xzf theme.tar.gz -C /opt/monitor/data/themes/hello-world
 - **自动识别 ASN 与地理位置**。管理员登录后自动识别缺失 ASN，保留节点账单与其他元数据。若要先预览，可在主题工坊点击「识别 ASN 与位置」。识别时，浏览器会将管理视图中的节点 IP 发给 ipwho.is，必要时改用 ipapi.co。核对草稿中的 ASN、运营商、城市和经纬度，然后保存到 Hub。可在「流量与续费校准」里手动修正，厂商提示 ASN 以 `≈` 标识。
 - **节点价值与回程**。剩余价值、价格和到期时间在主题中默认仅对管理员显示。管理员可分别启用「对访客显示剩余价值与价格」和「对访客显示到期与剩余时间」。此设置控制主题界面和 JSON 导出，Hub API 自行决定公开字段。自定义到期日可覆盖 Hub 的到期天数，管理员也可将账单字段单独同步至 Hub。汇率以每单位外币对应的人民币数设置。三网评级使用 Hub 探针的时延和丢包，线路名称来自节点标签或公开备注（如 `[CT:CN2 GIA]`）。
 - **卡片时延与丢包**。在「保存设置」填写最多 6 条规则，每行一条或用逗号分隔。例如 `电信=上海电信`、`香港=HKG`、`德国=19`。只写关键词或任务 ID 时使用任务名。留空优先匹配三网，否则展示前 3 项非互联任务。
-- **Looking Glass**。可选的同源 `/api/lg/run` 服务支持 Ping、TCPing、MTR、Traceroute 和 DNS。也可查看 Hub 实测探针、运行访客 HTTP 测速或使用命令生成器。在「保存设置」填写 `{"1":"https://lg.example.com"}`，或在节点公开备注添加 `[LG:lg.example.com]`，即可链接外部 Looking Glass。Hub 探测与双向 RTT 使用历史实测数据，城市跳点来自主题配置或链路估算。
+- **地理位置校准**。双向实测 RTT 与至少两个不同城市的对端存在明显矛盾时，主题会检查区域机房候选点，并在距离下限满足且误差明显下降时更新显示位置。手动保存的城市或坐标优先。已有手动定位可在节点元数据 JSON 中用 `"geoSource": "manual"` 固定。
 - **保存**。管理员用「保存到站点配置 (Hub)」提交变更。访客可保存本机预览偏好，优先于站点默认设置。允许编辑的站点主题字段均可公开读取。
 
 ## 本地开发与打包
@@ -46,13 +47,16 @@ MONITOR_HUB=http://127.0.0.1:9911 npm run dev
 npx tsc --noEmit
 npm test
 npm run build
+npm run build:demo
 node scripts/mock_capture.mjs qa
 npm run package
 gzip -t theme.tar.gz
 sha256sum -c theme.tar.gz.sha256
 ```
 
-默认开发 Hub 是 `http://127.0.0.1:9911`。截图命令使用本机 Chromium，可通过 `CHROMIUM_BIN` 指定路径或通过 `HELLO_WORLD_PREVIEW_URL` 指向已启动的主题页面。图标与内置背景可用 `npm run icons` 重新生成，需要 ImageMagick。地球坐标来自 [Natural Earth 公有领域数据](https://www.naturalearthdata.com/about/terms-of-use/)。大气地球的地表纹理来自 [NASA GIBS Blue Marble Shaded Relief](https://gibs.earthdata.nasa.gov/)。地区旗帜使用本地托管的 [Noto Emoji](https://github.com/googlefonts/noto-emoji) 字体子集。字体许可随主题包提供。
+默认开发 Hub 是 `http://127.0.0.1:9911`。截图命令使用本机 Chromium，可通过 `CHROMIUM_BIN` 指定路径或通过 `HELLO_WORLD_PREVIEW_URL` 指向已启动的主题页面。图标与内置背景可用 `npm run icons` 重新生成，需要 ImageMagick。地球坐标来自 [Natural Earth 公有领域数据](https://www.naturalearthdata.com/about/terms-of-use/)。大气地球使用 2048×1024 的 [NASA Blue Marble Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/) 地表与海底地形纹理。地区旗帜使用本地托管的 [Noto Emoji](https://github.com/googlefonts/noto-emoji) 字体子集。字体许可随主题包提供。
+
+`dist-demo/` 是独立演示站点，包含九个虚构节点、每两秒更新的实时指标及模拟历史探针。站点可部署在根目录或项目子目录。启用 GitHub Pages 的 GitHub Actions 发布源后，向 `main` 提交会构建并发布演示站点。Hub 主题包使用 `dist/`。
 
 发布预览与验收截图由 `scripts/mock_capture.mjs` 使用虚构数据生成。可通过 `CHROMIUM_BIN` 指定 Chromium 路径。
 

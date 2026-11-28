@@ -1,7 +1,9 @@
-import { cityNameEn, cityRules, nodeGeo, validCoords } from './geo'
+import { cityNameEn, cityRules, haversineKm, nodeGeo, validCoords } from './geo'
 import { asnFor, type MeshLink } from './mesh'
 import { finite, str } from './protocol'
 import type { Geo, MetaMap, Node } from './types'
+
+export { haversineKm } from './geo'
 
 export type RouteHop = {
   city: string
@@ -49,7 +51,7 @@ type Hub = { code: string; city: string; country: string; lat: number; lng: numb
 const HUBS: Record<string, Hub> = {
   AMS: { code: 'AMS', city: 'Amsterdam', country: 'NL', lat: 52.3676, lng: 4.9041, ixp: 'AMS-IX' },
   FRA: { code: 'FRA', city: 'Frankfurt', country: 'DE', lat: 50.1109, lng: 8.6821, ixp: 'DE-CIX' },
-  LON: { code: 'LON', city: 'London', country: 'GB', lat: 51.5072, lng: -0.1276, ixp: 'LINX' },
+  LON: { code: 'LON', city: 'London', country: 'GB', lat: 51.5074, lng: -0.1278, ixp: 'LINX' },
   MRS: { code: 'MRS', city: 'Marseille', country: 'FR', lat: 43.2965, lng: 5.3698, ixp: 'Marseille Cable Landing' },
   DXB: { code: 'DXB', city: 'Dubai', country: 'AE', lat: 25.2048, lng: 55.2708, ixp: '海缆中东枢纽' },
   BOM: { code: 'BOM', city: 'Mumbai', country: 'IN', lat: 19.076, lng: 72.8777, ixp: 'Mumbai Cable Landing' },
@@ -63,17 +65,6 @@ const HUBS: Record<string, Hub> = {
   SJC: { code: 'SJC', city: 'San Jose', country: 'US', lat: 37.3382, lng: -121.8863, ixp: 'Equinix SV' },
   LAX: { code: 'LAX', city: 'Los Angeles', country: 'US', lat: 34.0522, lng: -118.2437, ixp: 'Any2West' },
   SEA: { code: 'SEA', city: 'Seattle', country: 'US', lat: 47.6062, lng: -122.3321, ixp: 'SIX' },
-}
-
-const rad = Math.PI / 180
-
-export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
-  const dLat = (b.lat - a.lat) * rad
-  const dLng = (b.lng - a.lng) * rad
-  const sinLat = Math.sin(dLat / 2)
-  const sinLng = Math.sin(dLng / 2)
-  const h = sinLat * sinLat + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * sinLng * sinLng
-  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)))
 }
 
 export function directFiberBaselineMs(km: number) {

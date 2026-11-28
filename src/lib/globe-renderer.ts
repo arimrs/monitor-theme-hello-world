@@ -27,6 +27,7 @@ export type View = {
   time: number
   width: number
   height: number
+  dpr: number
   mode: GlobeMode
   light: boolean
   accent: string
@@ -223,7 +224,7 @@ function drawEarth(
         g.globalAlpha = 0.55
       } else g.globalAlpha = 0.9
       g.drawImage(
-        shadedEarth(texture, view.lon, view.lat, radius * 2, moving),
+        shadedEarth(texture, view.lon, view.lat, radius * 2, view.dpr, moving),
         cx - radius,
         cy - radius,
         radius * 2,

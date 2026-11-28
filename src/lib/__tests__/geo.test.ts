@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { capitals } from '../../data/capitals'
 import { cityRules, countryNameEn, formatGeoLocation, nodeGeo, withPopCodes } from '../geo'
-import type { Node } from '../types'
+import { buildFleetTopology, type Probe } from '../mesh'
+import { buildRouteMap } from '../routing'
+import type { MetaMap, Node } from '../types'
 
 test('English regions and locations avoid repeating a city-state or an existing country suffix', () => {
   assert.equal(countryNameEn(' jp '), 'Japan')
@@ -26,4 +28,55 @@ test('Chinese city matches, configured aliases and capital fallbacks display Eng
   assert.equal(nodeGeo(node, undefined, cityRules('大阪|新加坡|1.35|103.82'))?.city, 'Singapore')
   assert.equal(nodeGeo({ ...node, name: 'Test Edge' }, { lat: 1, lng: 2 }, [])?.city, 'Custom')
   assert.ok(Object.values(capitals).every(([city]) => !/\p{Script=Han}/u.test(city)))
+})
+
+const fleet: Node[] = [
+  { id: 1, name: 'Orchid Relay', country: 'US', online: true, metrics: null },
+  { id: 2, name: 'Secaucus Relay', country: 'US', online: true, metrics: null },
+  { id: 3, name: 'Tokyo Relay', country: 'JP', online: true, metrics: null },
+  { id: 4, name: 'Amsterdam Relay', country: 'NL', online: true, metrics: null },
+]
+const probe = (target: number, rtt: number): Probe => ({
+  id: String(target), name: `[MESH] dst:${target}`, latest: rtt, median: rtt,
+  ts: 1, loss: 0, windowLoss: 0, points: [],
+})
+const evidence = new Map([
+  ['1', [probe(2, 58), probe(3, 101), probe(4, 129)]],
+  ['2', [probe(1, 58)]], ['3', [probe(1, 101)]], ['4', [probe(1, 129)]],
+])
+const washington = { city: 'Washington, DC', lat: 38.9072, lng: -77.0369 } as const
+const losAngeles = { city: 'Los Angeles', lat: 34.0522, lng: -118.2437 } as const
+
+test('bidirectional RTTs to Secaucus, Tokyo and Amsterdam correct Washington to Los Angeles throughout the topology', () => {
+  const cases: MetaMap[] = [
+    {},
+    { '1': washington },
+    { '1': { ...washington, geoSource: 'ip' } },
+    { '1': { city: 'Sydney', lat: -33.8688, lng: 151.2093, geoSource: 'ip' } },
+  ]
+  for (const meta of cases) {
+    const { geography, links } = buildFleetTopology(fleet, evidence, meta, '', '{}')
+    const geo = geography.get('1')!
+    assert.deepEqual(geo, losAngeles)
+    assert.equal(withPopCodes([{ node: fleet[0], geo }])[0].pop, 'LAX')
+    assert.equal(formatGeoLocation(geo.city, 'US'), 'Los Angeles, United States')
+    const forward = links.find((link) => link.source.id === 1 && link.target.id === 2)!
+    assert.equal(forward.sourceGeo, geo)
+    assert.equal(links.find((link) => link.source.id === 2)?.targetGeo, geo)
+    const trace = buildRouteMap(links, meta, '{}').get(forward.key)!
+    assert.equal(trace.hops[0].city, 'Los Angeles')
+    assert.equal(trace.hops.at(-1)?.city, 'Secaucus')
+    assert.ok(trace.directKm > 3800 && trace.detourMs < 20)
+  }
+})
+
+test('manual coordinates and sparse or one-way measurements leave the assigned city in place', () => {
+  const manual = { '1': { ...washington, geoSource: 'manual' } } satisfies MetaMap
+  assert.deepEqual(buildFleetTopology(fleet, evidence, manual, '', '{}').geography.get('1'), washington)
+  const onePeer = new Map([['1', evidence.get('1')!], ['3', evidence.get('3')!]])
+  assert.deepEqual(buildFleetTopology(fleet, onePeer, {}, '', '{}').geography.get('1'), washington)
+  const inflated = new Map(evidence)
+  inflated.set('1', [probe(2, 58), probe(3, 151), probe(4, 129)])
+  inflated.set('3', [probe(1, 151)])
+  assert.deepEqual(buildFleetTopology(fleet, inflated, {}, '', '{}').geography.get('1'), washington)
 })

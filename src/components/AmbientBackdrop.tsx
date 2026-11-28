@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
+import { siteBase } from '../lib/routes'
 import type { Config } from '../lib/types'
 
 export const imagePresets = [
-  { name: '夜幕棱镜', url: '/backgrounds/prism.webp' },
-  { name: '冰川折光', url: '/backgrounds/glacier.webp' },
-  { name: '深海极光', url: '/backgrounds/emerald.webp' },
+  { name: '夜幕棱镜', url: siteBase + 'backgrounds/prism.webp' },
+  { name: '冰川折光', url: siteBase + 'backgrounds/glacier.webp' },
+  { name: '深海极光', url: siteBase + 'backgrounds/emerald.webp' },
 ]
 
 export function mediaUrl(value: string) {

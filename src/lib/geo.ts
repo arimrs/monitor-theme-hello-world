@@ -1,32 +1,41 @@
 import { capitals } from '../data/capitals'
 import { jsonObject } from './config'
+import type { MeshLink } from './mesh'
 import { dateDay, finite, str } from './protocol'
 import { record } from './schema.mjs'
 import type { Geo, MetaMap, Node, NodeMeta } from './types'
 
 type Place = [string, number, number]
 const cityEntries: [RegExp, Place][] = [
-  [/amsterdam|阿姆斯特丹|荷兰|\bnl\b|🇳🇱/iu, ['Amsterdam', 52.367, 4.904]],
-  [/frankfurt|法兰克福|德国|hetzner|\bfra\b|\bde\b|🇩🇪/iu, ['Frankfurt', 50.11, 8.682]],
-  [/london|伦敦|英国|\blhr\b|\buk\b|\bgb\b|🇬🇧/iu, ['London', 51.507, -0.128]],
+  [/amsterdam|阿姆斯特丹|荷兰|\bnl\b|🇳🇱/iu, ['Amsterdam', 52.3676, 4.9041]],
+  [/nuremberg|nürnberg|纽伦堡|\bnue\b/iu, ['Nuremberg', 49.4521, 11.0767]],
+  [/falkenstein|法尔肯施泰因/iu, ['Falkenstein', 50.4778, 12.3728]],
+  [/frankfurt|法兰克福|德国|hetzner|\bfra\b|\bde\b|🇩🇪/iu, ['Frankfurt', 50.1109, 8.6821]],
+  [/london|伦敦|英国|\blhr\b|\buk\b|\bgb\b|🇬🇧/iu, ['London', 51.5074, -0.1278]],
   [/osaka|大阪|\bkix\b/iu, ['Osaka', 34.694, 135.502]],
-  [/tokyo|东京|日本|\btyo\b|\bjp\b|🇯🇵/iu, ['Tokyo', 35.676, 139.65]],
-  [/singapore|新加坡|狮城|\bsg\b|🇸🇬/iu, ['Singapore', 1.352, 103.819]],
-  [/hong[ -]?kong|香港|\bhkg?\b|🇭🇰/iu, ['Hong Kong', 22.319, 114.169]],
+  [/tokyo|东京|日本|\btyo\b|\bjp\b|🇯🇵/iu, ['Tokyo', 35.6762, 139.6503]],
+  [/singapore|新加坡|狮城|\bsg\b|🇸🇬/iu, ['Singapore', 1.3521, 103.8198]],
+  [/hong[ -]?kong|香港|\bhkg?\b|🇭🇰/iu, ['Hong Kong', 22.3193, 114.1694]],
   [/taipei|台北|台湾|\btpe\b|🇹🇼/iu, ['Taipei', 25.033, 121.565]],
   [/seoul|首尔|韩国|\bicn\b|🇰🇷/iu, ['Seoul', 37.566, 126.978]],
   [/shanghai|上海/iu, ['Shanghai', 31.23, 121.473]],
   [/beijing|北京/iu, ['Beijing', 39.904, 116.407]],
   [/guangdong|guangzhou|广东|广州/iu, ['Guangzhou', 23.129, 113.264]],
   [/oregon|portland|俄勒冈/iu, ['Portland', 45.52, -122.68]],
-  [/virginia|ashburn|弗吉尼亚/iu, ['Ashburn', 39.04, -77.48]],
-  [/los angeles|洛杉矶|美西|\blax\b/iu, ['Los Angeles', 34.052, -118.244]],
-  [/san jose|圣何塞|\bsjc\b/iu, ['San Jose', 37.338, -121.886]],
-  [/newark|纽瓦克|\bewr\b/iu, ['Newark', 40.736, -74.172]],
-  [/new york|纽约|美东|\bnyc\b/iu, ['New York', 40.713, -74.006]],
-  [/seattle|西雅图/iu, ['Seattle', 47.606, -122.332]],
-  [/dallas|达拉斯|\bdfw\b/iu, ['Dallas', 32.777, -96.797]],
-  [/toronto|多伦多|\byyz\b|🇨🇦/iu, ['Toronto', 43.653, -79.383]],
+  [/virginia|ashburn|弗吉尼亚|\biad\b/iu, ['Ashburn', 39.0438, -77.4874]],
+  [/los angeles|洛杉矶|美西|\blax\b/iu, ['Los Angeles', 34.0522, -118.2437]],
+  [/san jose|圣何塞|\bsjc\b/iu, ['San Jose', 37.3382, -121.8863]],
+  [/secaucus|锡考克斯/iu, ['Secaucus', 40.7895, -74.0565]],
+  [/newark|纽瓦克|\bewr\b/iu, ['Newark', 40.7895, -74.0565]],
+  [/new york|纽约|美东|\bnyc\b/iu, ['New York', 40.7128, -74.0060]],
+  [/washington(?:,?\s+d\.?c\.?)?$|华盛顿|\bwst\b/iu, ['Washington, DC', 38.9072, -77.0369]],
+  [/seattle|西雅图|\bsea\b/iu, ['Seattle', 47.6062, -122.3321]],
+  [/dallas|达拉斯|\bdfw\b/iu, ['Dallas', 32.7767, -96.7970]],
+  [/chicago|芝加哥|\bord\b/iu, ['Chicago', 41.8781, -87.6298]],
+  [/miami|迈阿密|\bmia\b/iu, ['Miami', 25.7617, -80.1918]],
+  [/vancouver|温哥华|\byvr\b/iu, ['Vancouver', 49.2827, -123.1207]],
+  [/montreal|montréal|蒙特利尔|\byul\b/iu, ['Montreal', 45.5019, -73.5674]],
+  [/toronto|多伦多|\byyz\b|🇨🇦/iu, ['Toronto', 43.6532, -79.3832]],
   [/paris|巴黎|法国|\bcdg\b|🇫🇷/iu, ['Paris', 48.857, 2.352]],
   [/zurich|苏黎世|瑞士|🇨🇭/iu, ['Zurich', 47.377, 8.542]],
   [/helsinki|赫尔辛基|芬兰|🇫🇮/iu, ['Helsinki', 60.17, 24.938]],
@@ -90,25 +99,43 @@ export function lookupCity(text: string, rules: ReturnType<typeof cityRules> = [
   return match ? place(match[1]) : undefined
 }
 
-export function nodeGeo(node: Node, meta: NodeMeta | undefined, rules: ReturnType<typeof cityRules>) {
+type NodeLocation = { geo: Geo; source: 'manual' | 'hint' | 'ip' | 'legacy' | 'fallback' }
+
+export function locateNode(node: Node, meta: NodeMeta | undefined, rules: ReturnType<typeof cityRules>): NodeLocation | undefined {
+  const custom = rules.find((rule) => node.name.toLowerCase().includes(rule.keyword))
+  if (custom && meta?.geoSource === 'ip') {
+    const { city, lat, lng } = custom
+    return { geo: { city, lat, lng }, source: 'manual' }
+  }
   if (meta && finite(meta.lat) && finite(meta.lng) && validCoords(meta.lat, meta.lng)) {
-    return { city: cityNameEn(meta.city) || lookupCity(node.name, rules)?.city || 'Custom', lat: meta.lat, lng: meta.lng }
+    const city = cityNameEn(meta.city) || lookupCity(node.name, rules)?.city || 'Custom'
+    const source = meta.geoSource ?? (meta.city && city !== 'Custom' ? 'legacy' : 'manual')
+    return { geo: { city, lat: meta.lat, lng: meta.lng }, source }
   }
   const inferred = lookupCity(meta?.city ?? '', rules) ?? lookupCity(node.name, rules)
+  if (inferred) {
+    return {
+      geo: { ...inferred, city: cityNameEn(meta?.city) || inferred.city },
+      source: custom || meta?.geoSource === 'manual' ? 'manual' : meta?.geoSource ?? 'hint',
+    }
+  }
   const code = str(node.country).toUpperCase()
   const hub =
     code === 'US'
-      ? /lightlayer/i.test(node.name)
-        ? 'San Jose'
-        : /interserver/i.test(node.name)
-          ? 'Newark'
+      ? /light\s*layer/i.test(node.name + ' ' + str(meta?.asnOrg))
+        ? 'Los Angeles'
+        : /inter\s*server/i.test(node.name + ' ' + str(meta?.asnOrg))
+          ? 'Secaucus'
           : ''
       : ({ CA: 'Toronto', NL: 'Amsterdam', JP: 'Tokyo', SG: 'Singapore', GB: 'London' } as Record<string, string>)[
           code
         ]
-  const geo =
-    inferred ?? lookupCity(hub || '') ?? (Object.hasOwn(capitals, code) ? place(capitals[code]) : undefined)
-  return geo && meta?.city ? { ...geo, city: cityNameEn(meta.city) } : geo
+  const geo = lookupCity(hub || '') ?? (Object.hasOwn(capitals, code) ? place(capitals[code]) : undefined)
+  return geo && { geo: { ...geo, city: cityNameEn(meta?.city) || geo.city }, source: 'fallback' }
+}
+
+export function nodeGeo(node: Node, meta: NodeMeta | undefined, rules: ReturnType<typeof cityRules>) {
+  return locateNode(node, meta, rules)?.geo
 }
 
 export function readMeta(text: string): MetaMap {
@@ -116,6 +143,7 @@ export function readMeta(text: string): MetaMap {
     Object.entries(jsonObject(text)).map(([id, raw]) => {
       const data = record(raw)
       const meta: NodeMeta = {}
+      if (data.geoSource === 'manual' || data.geoSource === 'ip') meta.geoSource = data.geoSource
       for (const key of ['city', 'asn', 'asnOrg', 'currency', 'billingCycle'] as const) {
         const value = str(data[key])
         if (value.trim()) meta[key] = value
@@ -138,6 +166,98 @@ export function readMeta(text: string): MetaMap {
 }
 
 const rad = Math.PI / 180
+
+export function haversineKm(a: Pick<Geo, 'lat' | 'lng'>, b: Pick<Geo, 'lat' | 'lng'>) {
+  const dLat = (b.lat - a.lat) * rad
+  const dLng = (b.lng - a.lng) * rad
+  const sinLat = Math.sin(dLat / 2)
+  const sinLng = Math.sin(dLng / 2)
+  const h = sinLat * sinLat + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * sinLng * sinLng
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)))
+}
+
+const regionalHubs: Record<string, string[]> = {
+  US: ['Los Angeles', 'San Jose', 'Seattle', 'Dallas', 'Chicago', 'New York', 'Ashburn', 'Miami', 'Portland'],
+  CA: ['Toronto', 'Montreal', 'Vancouver'],
+  DE: ['Frankfurt', 'Nuremberg', 'Falkenstein'],
+  JP: ['Tokyo', 'Osaka'],
+  CN: ['Beijing', 'Shanghai', 'Guangzhou'],
+  NL: ['Amsterdam'], GB: ['London'], FR: ['Paris'], SG: ['Singapore'], HK: ['Hong Kong'],
+}
+
+type RttAnchor = { geo: Geo; rtt: number; fixed: boolean }
+
+function scoreLocation(location: Geo, anchors: RttAnchor[]) {
+  let error = 0
+  let outliers = 0
+  let plausible = true
+  for (const { geo, rtt } of anchors) {
+    const km = haversineKm(location, geo)
+    // A direct North Pacific crossing can be closer to the propagation floor than other routes.
+    const crossesNorthPacific = location.lat >= 15 && geo.lat >= 15 && Math.abs(location.lng - geo.lng) > 180
+    const typical = km / (crossesNorthPacific ? 90 : 75) + 4
+    const residual = Math.abs(rtt - typical)
+    error += residual
+    if (residual >= 15) outliers++
+    if (rtt < km / 105) plausible = false
+  }
+  return { error: error / anchors.length, outliers, plausible }
+}
+
+export function calibrateBeaconsByRtt(
+  nodes: Node[],
+  locations: ReadonlyMap<string, NodeLocation | undefined>,
+  links: MeshLink[],
+) {
+  const bySource = new Map<string, Map<string, RttAnchor>>()
+  const directed = new Map(links.map((link) => [link.key, link.probe]))
+  for (const link of links) {
+    const id = String(link.source.id)
+    const peer = String(link.target.id)
+    const anchor = locations.get(peer)
+    const forward = link.probe.latest
+    const reverse = (link.reverse ?? directed.get(JSON.stringify([peer, id])))?.latest
+    if (!anchor || anchor.source === 'fallback' || !finite(forward) || !finite(reverse) || forward <= 0 || reverse <= 0) continue
+    let neighbors = bySource.get(id)
+    if (!neighbors) bySource.set(id, (neighbors = new Map()))
+    neighbors.set(peer, { geo: anchor.geo, rtt: Math.min(forward, reverse), fixed: anchor.source === 'manual' || anchor.source === 'hint' })
+  }
+
+  const result = new Map([...locations].map(([id, location]) => [id, location?.geo]))
+  for (const node of nodes) {
+    const id = String(node.id)
+    const location = locations.get(id)
+    const candidates = regionalHubs[str(node.country).toUpperCase()]
+    const neighbors = bySource.get(id)
+    if (!location || location.source === 'manual' || location.source === 'hint' || !candidates || !neighbors) continue
+
+    // One metro counts as one observation. Prefer pinned/named anchors and the fastest intra-metro sample.
+    const anchors: RttAnchor[] = []
+    for (const anchor of [...neighbors.values()].sort((a, b) => Number(b.fixed) - Number(a.fixed) || a.rtt - b.rtt)) {
+      if (!anchors.some(({ geo }) => haversineKm(geo, anchor.geo) < 150)) anchors.push(anchor)
+    }
+    const fixed = anchors.filter(({ fixed }) => fixed)
+    const evidence = fixed.length >= 2 ? fixed : anchors
+    if (evidence.length < 2) continue
+    const baseline = scoreLocation(location.geo, evidence)
+    // Congested or indirect routing can inflate RTT, so also require a propagation-floor contradiction.
+    if (baseline.plausible || baseline.outliers < 2) continue
+    let bestError = baseline.error * 0.6
+    for (const city of candidates) {
+      const candidate = lookupCity(city)!
+      if (haversineKm(location.geo, candidate) < 500) continue
+      const score = scoreLocation(candidate, anchors)
+      if (!score.plausible) continue
+      const error = evidence === anchors ? score.error : scoreLocation(candidate, evidence).error
+      if (error < bestError) {
+        result.set(id, candidate)
+        bestError = error
+      }
+    }
+  }
+  return result
+}
+
 export type Vector = readonly [number, number, number]
 export function unit(lat: number, lng: number): Vector {
   const a = lat * rad
@@ -173,10 +293,18 @@ const cityCodes: Record<string, string> = {
   'Ashburn': 'IAD',
   'Los Angeles': 'LAX',
   'San Jose': 'SJC',
+  'Secaucus': 'EWR',
   'Newark': 'EWR',
   'New York': 'NYC',
+  'Washington, DC': 'WST',
   'Seattle': 'SEA',
   'Dallas': 'DFW',
+  'Chicago': 'ORD',
+  'Miami': 'MIA',
+  'Nuremberg': 'NUE',
+  'Falkenstein': 'FSN',
+  'Vancouver': 'YVR',
+  'Montreal': 'YUL',
   'Toronto': 'YYZ',
   'Paris': 'CDG',
   'Zurich': 'ZRH',

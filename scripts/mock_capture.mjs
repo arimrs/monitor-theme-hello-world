@@ -52,7 +52,7 @@ const probes = Object.fromEntries([
   ['101', 'CT · Example Backbone'], ['102', 'CU · Example Backbone'], ['103', 'CM · Example Backbone'],
   ...nodes.map(({ id }) => [String(id), '[MESH] dst:' + id]),
 ])
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.woff2': 'font/woff2', '.webp': 'image/webp' }
 const server = createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname
@@ -66,12 +66,25 @@ const server = createServer(async (req, res) => {
 })
 await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail))
 const origin = 'http://127.0.0.1:' + server.address().port
+const subpath = '/monitor-theme-hello-world/'
+const demoServer = createServer(async (req, res) => {
+  const pathname = new URL(req.url, 'http://localhost').pathname
+  const path = pathname.startsWith(subpath) ? pathname.slice(subpath.length) : pathname.slice(1)
+  // Match static hosting: extensionless routes resolve to a directory index, with a custom 404 fallback.
+  const file = join('dist-demo', extname(path) ? path : join(path, 'index.html'))
+  try {
+    const bytes = await readFile(file)
+    res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(bytes)
+  } catch {
+    res.writeHead(404, { 'Content-Type': types['.html'] }).end(await readFile('dist-demo/404.html'))
+  }
+})
+await new Promise((done, fail) => demoServer.listen(0, '127.0.0.1', done).once('error', fail))
+const demoOrigin = 'http://127.0.0.1:' + demoServer.address().port
 const desktop = { width: 1280, height: 800 }
 const mobile = { width: 390, height: 844 }
 const errors = []
 let browser
-let mode = 'success'
-let lastTask
 
 function history(id) {
   const index = id - 8
@@ -124,23 +137,6 @@ async function fixture({ admin = false, touch = false } = {}) {
     }
     const nodeId = /^\/api\/nodes\/(\d+)\/metrics$/.exec(path)?.[1]
     if (nodeId) return route.fulfill({ json: history(Number(nodeId)) })
-    if (path === '/api/lg/run') {
-      lastTask = request.postDataJSON()
-      if (mode === 'cancel') {
-        await delay(650)
-        return route.fulfill({ json: { error: 'Canceled request' }, status: 422 }).catch(() => {})
-      }
-      if (mode === 'network') return route.abort('failed')
-      if (mode !== 'success') return route.fulfill({ status: mode, body: 'Static preview' })
-      const tcp = lastTask.task === 'tcping'
-      return route.fulfill({ json: {
-        ...lastTask, ok: true, durationMs: tcp ? 412 : 3028, exitCode: 0,
-        command: tcp ? 'tcping 192.0.2.18 ' + lastTask.port : 'ping -4 -n -c 4 -W 2 192.0.2.18',
-        output: tcp
-          ? '1: connected in 12.46 ms\n2: connected in 12.28 ms\n3: connected in 12.33 ms\n4: connected in 12.51 ms\n\n4/4 TCP connections succeeded.'
-          : 'PING edge.example (192.0.2.18) 56(84) bytes of data.\n64 bytes from 192.0.2.18: icmp_seq=1 ttl=56 time=12.46 ms\n64 bytes from 192.0.2.18: icmp_seq=2 ttl=56 time=12.28 ms\n64 bytes from 192.0.2.18: icmp_seq=3 ttl=56 time=12.33 ms\n64 bytes from 192.0.2.18: icmp_seq=4 ttl=56 time=12.51 ms\n\n--- edge.example ping statistics ---\n4 packets transmitted, 4 received, 0% packet loss',
-      } })
-    }
     errors.push('Unmocked route ' + path)
     return route.fulfill({ status: 404 })
   })
@@ -174,8 +170,7 @@ async function fixture({ admin = false, touch = false } = {}) {
   const page = await context.newPage()
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
-    // Chromium itself reports intentionally mocked HTTP/network failures in DevTools.
-    if (message.type() === 'error' && !(message.text().startsWith('Failed to load resource') && mode !== 'success'))
+    if (message.type() === 'error')
       errors.push(message.text())
   })
   return { context, page }
@@ -193,24 +188,149 @@ async function checkWidth(page) {
   )
   assert.ok(labels.length && labels.every((item) => item.fits), JSON.stringify(labels))
 }
-async function openFleet(page) {
-  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+async function openFleet(page, url = origin) {
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.locator('.node-card').first().waitFor()
   await page.locator('.deck-live').getByText('实时', { exact: true }).waitFor()
   await page.locator('.globe').getByText('正在读取互测数据…').waitFor({ state: 'hidden' })
   await page.evaluate(() => document.fonts.ready)
 }
-const capture = (page, path) => page.screenshot({ path, animations: 'disabled' })
-async function captureFleetRow(page, path) {
-  const card = await page.locator('.node-card').first().boundingBox()
-  await page.setViewportSize({ ...desktop, height: Math.ceil(card.y + card.height + 9) })
-  await capture(page, path)
-}
-const runButton = (page) => page.getByRole('button', { name: '执行任务 / Run' })
-const targetInput = (page) => page.locator('.lg-live').getByLabel('目标 IP 或域名')
+const capture = (page, path) => page.screenshot({ path, animations: 'disabled', omitBackground: false })
 const sample = (page) => page.evaluate(() => window.globeSample.frames.at(-1))
 const waitForRadius = (page, radius) =>
   page.waitForFunction((minimum) => window.globeSample.radius > minimum, radius)
+
+async function demoPage(reducedMotion, deviceScaleFactor = 1) {
+  const context = await browser.newContext({ viewport: desktop, deviceScaleFactor, reducedMotion })
+  await context.addInitScript(() => {
+    // Read the mounted component's actual refs without adding instrumentation to either build.
+    window.globeRefs = () => {
+      const canvas = document.querySelector('.globe canvas')
+      const key = canvas && Object.keys(canvas).find((name) => name.startsWith('__reactFiber$'))
+      let current = key && canvas[key]
+      let camera, hits
+      while (current) {
+        for (let hook = current.memoizedState; hook; hook = hook.next) {
+          const ref = hook.memoizedState?.current
+          if (ref && typeof ref === 'object') {
+            if (!camera && ['lon', 'lat', 'zoom'].every((key) => Object.hasOwn(ref, key))) camera = ref
+            if (Array.isArray(ref.arcs) && Array.isArray(ref.beacons)) hits = ref
+          }
+        }
+        if (camera && hits) return { camera, hits }
+        current = current.return
+      }
+      return { camera, hits }
+    }
+    window.globeFrames = []
+    const { clearRect, putImageData } = CanvasRenderingContext2D.prototype
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.matches('.globe canvas')) {
+        const { camera } = window.globeRefs()
+        if (camera) window.globeFrames.push({ ...camera, time: document.timeline.currentTime })
+        if (window.globeFrames.length > 180) window.globeFrames.shift()
+      }
+      return clearRect.apply(this, args)
+    }
+    CanvasRenderingContext2D.prototype.putImageData = function (image, ...args) {
+      if (!this.canvas.isConnected && image.width === image.height) window.earthRaster = image.width
+      return putImageData.call(this, image, ...args)
+    }
+  })
+  const page = await context.newPage()
+  const requests = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text())
+  })
+  page.on('response', (response) => {
+    requests.push(response.url())
+    if (!response.ok() && response.status() !== 304) errors.push(`${response.status()} ${response.url()}`)
+  })
+  page.on('requestfailed', (request) => errors.push(`${request.failure().errorText} ${request.url()}`))
+  return { context, page, requests }
+}
+
+const camera = (page) => page.evaluate(() => ({ ...window.globeRefs().camera }))
+async function checkRotate(page, mode, checkRelief = false) {
+  const rotate = page.getByRole('button', { name: '自动旋转' })
+  const stage = page.locator('.globe canvas')
+  assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), mode === 'reduce')
+  await rotate.click()
+  assert.equal(await rotate.getAttribute('aria-pressed'), 'true')
+  const beacon = await stage.evaluate((canvas) => {
+    const box = canvas.getBoundingClientRect()
+    const match = window.globeRefs().hits.beacons.find(({ x, y }) => document.elementFromPoint(box.x + x, box.y + y) === canvas)
+    return match && { x: box.x + match.x, y: box.y + match.y }
+  })
+  assert.ok(beacon, 'Expected a visible beacon to hover during rotation')
+  await page.mouse.move(beacon.x, beacon.y)
+  await page.locator('.globe-tooltip').waitFor()
+  const start = await page.evaluate(() => document.timeline.currentTime)
+  await page.waitForFunction((time) => document.timeline.currentTime > time + 620, start)
+  if (checkRelief) {
+    const raster = await page.evaluate(() => window.earthRaster)
+    assert.ok(raster >= 192 && raster <= 320, `Expected moving relief resolution, got ${raster}`)
+  }
+  const frames = await page.evaluate((time) => window.globeFrames.filter((frame) => frame.time > time), start)
+  await rotate.click()
+  assert.ok(frames.length >= 24, `Expected frequent ${mode} redraws, saw ${frames.length} frames`)
+  const intervals = []
+  for (let i = 1; i < frames.length; i++) {
+    const previous = frames[i - 1]
+    const current = frames[i]
+    const elapsed = current.time - previous.time
+    assert.ok(elapsed > 0)
+    intervals.push(elapsed)
+    assert.ok(Math.abs(current.lon - previous.lon - Math.min(elapsed, 50) / 100) < 0.015)
+    assert.equal(current.lat, previous.lat)
+    assert.equal(current.zoom, previous.zoom)
+  }
+  intervals.sort((a, b) => a - b)
+  const median = intervals[Math.floor(intervals.length / 2)]
+  assert.ok(median <= 19, `Expected 60 Hz-class drawing, got ${median} ms median interval`)
+  const stopped = await camera(page)
+  await delay(150)
+  assert.deepEqual(await camera(page), stopped)
+  const speed = (frames.at(-1).lon - frames[0].lon) * 1000 / (frames.at(-1).time - frames[0].time)
+  console.log(`Chromium ${mode}: ${speed.toFixed(1)}°/s across ${frames.length} draws (${median.toFixed(1)} ms median).`)
+}
+
+async function checkArcClick(page) {
+  await page.getByRole('button', { name: '放大地球' }).click()
+  await page.waitForFunction(() => window.globeRefs().camera?.zoom === 1.16)
+  const before = await camera(page)
+  const globe = page.locator('.globe canvas')
+  const point = await globe.evaluate((canvas) => {
+    const { hits } = window.globeRefs()
+    const box = canvas.getBoundingClientRect()
+    return hits.arcs.flatMap(({ points }) => points.slice(5, -5)).find((point) => {
+      if (!point) return false
+      const { x, y } = point
+      return document.elementFromPoint(box.x + x, box.y + y) === canvas &&
+        hits.beacons.every((beacon) => {
+          const label = beacon.label
+          return Math.hypot(x - beacon.x, y - beacon.y) > 16 && (!label ||
+            x < label.x - 4 || x > label.x + label.width + 4 || y < label.y - 4 || y > label.y + label.height + 4)
+        })
+    })
+  })
+  assert.ok(point, 'A rendered arc should expose a clickable point')
+  await globe.click({ position: { x: point.x, y: point.y } })
+  await page.getByLabel('点对点遥测').waitFor()
+  assert.equal(await page.locator('.pair-direction').count(), 2)
+  await delay(700)
+  assert.deepEqual(await camera(page), before)
+
+  await page.getByRole('button', { name: '互联矩阵' }).click()
+  const cells = page.locator('.heat-cell')
+  assert.equal(await cells.count(), 9 * 8)
+  await cells.first().click()
+  await page.getByLabel('点对点遥测').waitFor()
+  await delay(700)
+  assert.deepEqual(await camera(page), before)
+  console.log(`Arc and matrix selection preserved lon ${before.lon}, lat ${before.lat}, zoom ${before.zoom}.`)
+}
 
 try {
   const installedChrome = process.platform === 'win32' && process.env.ProgramFiles
@@ -227,8 +347,6 @@ try {
   await guest.getByText('San Jose, United States', { exact: true }).waitFor()
   await checkWidth(guest)
   await capture(guest, 'preview.png')
-  await captureFleetRow(guest, join(qa, 'guest-hidden-finance.png'))
-  await guest.setViewportSize(desktop)
   const [snapshot] = await Promise.all([
     guest.waitForEvent('download'), guest.getByRole('button', { name: '导出 JSON 快照' }).click(),
   ])
@@ -275,78 +393,15 @@ try {
   await guest.waitForFunction((original) => Math.abs(window.globeSample.radius - original) < 0.5, initial)
   await guest.getByLabel('定位节点').selectOption('8')
   await guest.locator('.pin-banner').waitFor()
-  const rotate = guest.getByRole('button', { name: '自动旋转' })
-  await rotate.click()
-  await guest.locator('.pin-banner').waitFor({ state: 'hidden' })
-  assert.equal(await rotate.getAttribute('aria-pressed'), 'true')
-  assert.equal(await guest.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), false)
-  const start = (await sample(guest)).time
-  await guest.waitForFunction((time) => window.globeSample.frames.at(-1).time > time + 400, start)
-  const frames = await guest.evaluate((time) => window.globeSample.frames.filter((frame) => frame.time > time), start)
-  const steps = frames.slice(1).map((frame, index) => frame.time - frames[index].time).sort((a, b) => a - b)
-  const median = steps[Math.floor(steps.length / 2)]
-  const deltas = frames.slice(1).map((frame, index) => frame.x - frames[index].x)
-  assert.ok(deltas.length >= 20 && deltas.every((step) => step < -0.02), JSON.stringify(deltas))
-  assert.ok(median <= 19, 'Expected at least 60 Hz-class drawing, was ' + median + ' ms per frame')
-  const radians = Math.PI / 180
-  const longitude = ({ x, radius }) => locations[0][4] -
-    Math.asin((x - box.width / 2) / (radius * Math.cos(locations[0][3] * radians))) / radians
-  const degreesPerSecond = (longitude(frames.at(-1)) - longitude(frames[0])) * 1000 /
-    (frames.at(-1).time - frames[0].time)
-  assert.ok(Math.abs(degreesPerSecond - 9) < 0.4, 'Rendered rotation was ' + degreesPerSecond + '°/s')
-  await rotate.click()
-  console.log(`Chromium auto-rotate rendered ${degreesPerSecond.toFixed(1)}°/s across ${frames.length} frames (median ${median.toFixed(1)} ms/frame).`)
   await guest.getByRole('button', { name: '2D 互联地图' }).click()
   await guest.locator('.detour-pill').waitFor()
   await guest.evaluate(() => scrollTo(0, 0))
   await capture(guest, 'docs/preview-2d.png')
 
-  await guest.goto(origin + '/lg?node=8')
-  await targetInput(guest).fill('127.0.0.1')
-  assert.equal(await runButton(guest).isDisabled(), true)
-  await targetInput(guest).fill('edge.example')
-  await guest.getByRole('button', { name: 'TCPing', exact: true }).click()
-  const port = guest.getByLabel('端口', { exact: true })
-  assert.equal(await port.inputValue(), '443')
-  await port.fill('65536')
-  assert.equal(await runButton(guest).isDisabled(), true)
-  await port.fill('')
-  await runButton(guest).click()
-  await guest.getByLabel('任务输出').getByText('4/4 TCP connections succeeded.', { exact: false }).waitFor()
-  assert.deepEqual(lastTask, { nodeId: 8, task: 'tcping', target: 'edge.example', port: 443 })
-  await guest.getByRole('button', { name: '复制输出 / Copy Output' }).click()
-  await guest.getByText('已复制', { exact: true }).waitFor()
-  assert.match(await guest.evaluate(() => navigator.clipboard.readText()), /4\/4 TCP/)
-  mode = 'cancel'
-  await runButton(guest).click()
-  await guest.getByRole('button', { name: '取消', exact: true }).click()
-  await guest.getByText('已取消等待任务结果。').waitFor()
-  mode = 'success'
-  await guest.getByRole('button', { name: 'Ping', exact: true }).click()
-  await runButton(guest).click()
-  await guest.getByLabel('任务输出').getByText('0% packet loss', { exact: false }).waitFor()
-  await capture(guest, join(qa, 'looking-glass-tasks.png'))
-  for (const fallback of [404, 501, 'network']) {
-    mode = fallback
-    await runButton(guest).click()
-    const notice = guest.locator('.lg-live-notice')
-    await notice.getByText('/api/lg/run', { exact: true }).waitFor()
-    await notice.getByRole('button', { name: 'Hub 实测探针列表' }).click()
-    await guest.getByRole('heading', { name: 'Hub 实测探针列表' }).waitFor()
-    await notice.getByRole('button', { name: '访客 HTTP 测速' }).click()
-    await guest.getByRole('heading', { name: '访客 HTTP 测速' }).waitFor()
-    await notice.getByRole('button', { name: '命令生成器' }).click()
-    await guest.getByRole('heading', { name: '命令生成器' }).waitFor()
-  }
-  mode = 'success'
-  await guest.reload()
-  await guest.getByText('最近任务 (2/5)').waitFor()
-
   const { context: adminContext, page: admin } = await fixture({ admin: true })
   await openFleet(admin)
   await admin.getByText('总剩余价值', { exact: true }).waitFor()
   await admin.locator('.node-card .finance-dates').first().waitFor()
-  await captureFleetRow(admin, join(qa, 'admin-visible-finance.png'))
   await admin.getByRole('button', { name: '自动旋转' }).click()
   assert.equal(await admin.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed'), 'true')
   await admin.getByRole('button', { name: '自动旋转' }).click()
@@ -409,13 +464,70 @@ try {
   await phone.goto(origin + '/node/10')
   await phone.locator('.node-detail .geo-label').getByText('San Jose, United States').waitFor()
   await checkWidth(phone)
-  await phone.goto(origin + '/lg?node=9')
-  await phone.locator('.lg-identity .geo-label').getByText('Tokyo, Japan').waitFor()
-  await checkWidth(phone)
   await mobileContext.close()
+  console.log('Chromium theme QA passed for billing, English locations, wheel and pinch.')
+
+  const { context: demoContext, page: demo, requests } = await demoPage('reduce', 2)
+  const demoUrl = demoOrigin + subpath
+  await openFleet(demo, demoUrl)
+  await demo.waitForFunction(() => window.globeRefs().hits?.arcs.length > 10)
+  assert.deepEqual(await demo.locator('.main-nav a').allTextContents(), [' 总览', ' 节点', ' 回程'])
+  assert.equal(await demo.locator('.node-card').count(), 9)
+  assert.equal(await demo.locator('.card-latency .latency-reading').count(), 27)
+  assert.deepEqual(await camera(demo), { lon: 35, lat: 36, zoom: 1 })
+  await demo.waitForFunction(() => performance.getEntriesByType('resource').some(({ name }) => name.includes('/assets/earth-relief-')))
+  await demo.waitForFunction(() => document.fonts.status === 'loaded')
+  const measurements = await demo.locator('.node-card .gauges, .node-card .node-speed').allTextContents()
+  await demo.waitForFunction((previous) => {
+    const current = [...document.querySelectorAll('.node-card .gauges, .node-card .node-speed')].map((el) => el.textContent)
+    return current.some((value, index) => index % 2 === 0 && value !== previous[index]) &&
+      current.some((value, index) => index % 2 === 1 && value !== previous[index])
+  }, measurements)
+  await demo.screenshot({ path: join(qa, 'demo-site.png'), animations: 'disabled', scale: 'css' })
+
+  await demo.getByRole('button', { name: '3D 大气地球' }).click()
+  await demo.waitForFunction(() => window.earthRaster === 720)
+  await capture(demo, join(qa, 'globe-nebula-hd.png'))
+  await checkRotate(demo, 'reduce', true)
+  await checkArcClick(demo)
+  await demo.getByRole('button', { name: '2D 互联地图' }).click()
+  assert.equal(await demo.getByRole('button', { name: '自动旋转' }).isDisabled(), true)
+
+  await demo.getByRole('button', { name: '主题工坊' }).click()
+  await demo.getByRole('combobox', { name: '背景类型' }).selectOption('image')
+  await demo.getByRole('button', { name: '夜幕棱镜' }).click()
+  await demo.waitForFunction(() => document.querySelector('.ambient-media')?.naturalWidth > 0)
+  await demo.getByRole('button', { name: '关闭', exact: true }).click()
+  await demo.getByRole('button', { name: '查看 Kite Relay 详情' }).click()
+  await demo.getByRole('button', { name: '完整详情' }).click()
+  await demo.waitForURL(demoUrl + 'node/1')
+  const direct = await demo.goto(demoUrl + 'node/1?view=ping', { waitUntil: 'domcontentloaded' })
+  assert.equal(direct.status(), 200)
+  const pingPanel = demo.locator('.ping-history')
+  await pingPanel.locator('.echart canvas').waitFor()
+  await demo.locator('.history').first().locator('.echart canvas').waitFor()
+  const pingTop = (await pingPanel.boundingBox()).y
+  assert.ok(pingTop >= 60 && pingTop <= 150, `Legacy ping route scrolled to y=${pingTop}`)
+  await demo.getByRole('button', { name: 'VPS互联', exact: true }).click()
+  const assetPaths = requests.map((url) => new URL(url).pathname)
+  assert.ok(assetPaths.every((path) => path.startsWith(subpath)), JSON.stringify(assetPaths))
+  for (const resource of [/mock-hub\.js$/, /\.woff2$/, /earth-relief-.*\.webp$/, /backgrounds\/prism\.webp$/]) {
+    assert.ok(assetPaths.some((path) => resource.test(path)), `Expected successful request for ${resource}`)
+  }
+  await demoContext.close()
+
+  const { context: rootContext, page: demoRoot } = await demoPage('no-preference')
+  await openFleet(demoRoot, demoOrigin + '/')
+  await demoRoot.waitForFunction(() => window.globeRefs().hits?.arcs.length > 10)
+  await checkRotate(demoRoot, 'no-preference')
+  await rootContext.close()
+  const fallback = await fetch(demoUrl + 'node/unlisted')
+  assert.equal(fallback.status, 404)
+  assert.equal(await fallback.text(), await readFile('dist-demo/404.html', 'utf8'))
   assert.deepEqual(errors, [])
-  console.log('Chromium mock QA passed for billing, locations, Looking Glass, wheel, pinch and auto-rotate.')
+  console.log('Chromium demo QA passed at root and project subpath with 9 live nodes, 72 directed RTTs and zero console or network errors.')
 } finally {
   await browser?.close()
   server.close()
+  demoServer.close()
 }

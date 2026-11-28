@@ -10,11 +10,11 @@ import {
   lossText,
   type MeshLink,
 } from '../lib/mesh'
-import { cityRules, formatGeoLocation, withPopCodes, greatCircle, nodeGeo, unit } from '../lib/geo'
+import { formatGeoLocation, withPopCodes } from '../lib/geo'
 import { clampGlobeZoom, dragDeltaToViewDelta, hitArc, renderGlobe, wheelZoomFactor, type Beacon, type GlobeData } from '../lib/globe-renderer'
 import { flag } from '../lib/protocol'
 import type { RouteTrace } from '../lib/routing'
-import type { Config, Id, MetaMap, Node } from '../lib/types'
+import type { Config, Geo, Id, MetaMap, Node } from '../lib/types'
 import { Modes } from './UI'
 import { PairTelemetry } from './PairTelemetry'
 import { PeeringMatrix } from './PeeringMatrix'
@@ -22,6 +22,7 @@ import { PeeringMatrix } from './PeeringMatrix'
 type Props = {
   nodes: Node[]
   meta: MetaMap
+  geography: ReadonlyMap<string, Geo | undefined>
   config: Config
   links: MeshLink[]
   routes: ReadonlyMap<string, RouteTrace>
@@ -37,7 +38,7 @@ type Props = {
 }
 type Hit = { x: number; y: number; beacon?: Beacon; arc?: MeshLink }
 type Point = { x: number; y: number }
-const initialView = { lon: 43, lat: 34, zoom: 1 }
+const initialView = { lon: 35, lat: 36, zoom: 1 }
 const pointOf = (event: PointerEvent<HTMLCanvasElement>): Point => ({ x: event.clientX, y: event.clientY })
 const pointerDistance = (pointers: Map<number, Point>) => {
   const [first, second] = pointers.values()
@@ -47,6 +48,7 @@ const pointerDistance = (pointers: Map<number, Point>) => {
 export function GlobeCanvas({
   nodes,
   meta,
+  geography,
   config,
   links,
   routes,
@@ -115,18 +117,17 @@ export function GlobeCanvas({
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [])
-  const rules = useMemo(() => cityRules(config.cityRulesText), [config.cityRulesText])
   const beacons = useMemo(
     () =>
       withPopCodes(
         nodes.flatMap((node) => {
           const item = meta[String(node.id)]
-          const geo = nodeGeo(node, item, rules)
+          const geo = geography.get(String(node.id))
           const peer = asnFor(node, item)
           return geo ? [{ node, geo, asn: (peer.inferred ? '≈' : '') + peer.asn }] : []
         }),
       ),
-    [nodes, meta, rules],
+    [nodes, meta, geography],
   )
   const arcData = useMemo(() => {
     if (peerId) return forward ? [forward] : reverse ? [reverse] : []
@@ -159,7 +160,6 @@ export function GlobeCanvas({
     accent: string
     focus?: string
     hover?: string
-    pointerHover?: boolean
   }>({
     matrix,
     data: { beacons, links: arcData, routes, texture },
@@ -175,7 +175,6 @@ export function GlobeCanvas({
     accent,
     focus,
     hover: activePair ?? hover?.arc?.key,
-    pointerHover: !!hover,
     detailed: viewMode !== 'full',
   }
 
@@ -197,7 +196,7 @@ export function GlobeCanvas({
       const box = element.getBoundingClientRect()
       width = box.width
       height = box.height
-      dpr = Math.min(devicePixelRatio || 1, 2)
+      dpr = devicePixelRatio || 1
       element.width = Math.max(1, Math.round(width * dpr))
       element.height = Math.max(1, Math.round(height * dpr))
       ctx.setTransform(element.width / (width || 1), 0, 0, element.height / (height || 1), 0, 0)
@@ -219,9 +218,11 @@ export function GlobeCanvas({
 
       const { data, prefs, tone, accent, focus, hover } = current
       const flat = prefs.globeMode === 'raster-flat'
+      const autoRotate = !flat && prefs.globeAutoRotate
+      const interacting = Boolean(interaction.current || pointers.current.size)
       let cameraAnimating = false
 
-      if (pointers.current.size) {
+      if (interacting) {
         cameraAnimating = true
       } else if (target) {
         if (quiet.matches) {
@@ -246,48 +247,50 @@ export function GlobeCanvas({
             cameraAnimating = true
           }
         }
-      } else {
-        if (!quiet.matches && (Math.abs(vel.lon) > 0.15 || Math.abs(vel.lat) > 0.15)) {
-          view.lon += vel.lon * dt
-          const nextLat = view.lat + vel.lat * dt
-          if (nextLat > 82 || nextLat < -82) {
-            view.lat = Math.max(-82, Math.min(82, nextLat))
-            vel.lat = 0
-          } else {
-            view.lat = nextLat
-          }
-          const decay = Math.exp(-dt * 4.6)
-          vel.lon *= decay
-          vel.lat *= decay
-          if (Math.abs(vel.lon) <= 0.15) vel.lon = 0
-          if (Math.abs(vel.lat) <= 0.15) vel.lat = 0
-          cameraAnimating = Math.abs(vel.lon) > 0 || Math.abs(vel.lat) > 0
-        } else if (!quiet.matches && !current.pointerHover && !flat && prefs.globeAutoRotate) {
-          view.lon += dt * 9.0
-          cameraAnimating = true
+      } else if (!autoRotate && !quiet.matches && (Math.abs(vel.lon) > 0.15 || Math.abs(vel.lat) > 0.15)) {
+        view.lon += vel.lon * dt
+        const nextLat = view.lat + vel.lat * dt
+        if (nextLat > 82 || nextLat < -82) {
+          view.lat = Math.max(-82, Math.min(82, nextLat))
+          vel.lat = 0
+        } else {
+          view.lat = nextLat
         }
+        const decay = Math.exp(-dt * 4.6)
+        vel.lon *= decay
+        vel.lat *= decay
+        if (Math.abs(vel.lon) <= 0.15) vel.lon = 0
+        if (Math.abs(vel.lat) <= 0.15) vel.lat = 0
+        cameraAnimating = Math.abs(vel.lon) > 0 || Math.abs(vel.lat) > 0
+      }
+
+      if (autoRotate && !interacting) {
+        const rotation = dt * 10.0
+        view.lon += rotation
+        if (cameraTarget.current) cameraTarget.current.lon += rotation
+        cameraAnimating = true
       }
 
       view.lat = Math.max(-82, Math.min(82, view.lat))
       view.lon = ((((view.lon + 180) % 360) + 360) % 360) - 180
 
+      if (dpr !== (devicePixelRatio || 1)) scale()
       const dirty =
         lastDraw?.state !== current ||
         lastDraw.lon !== view.lon ||
         lastDraw.lat !== view.lat ||
         lastDraw.zoom !== view.zoom ||
         lastDraw.moving !== cameraAnimating
-      const animated =
-        !quiet.matches &&
-        (cameraAnimating || data.links.length > 0 || Boolean(focus) || prefs.globeMode === 'nebula-globe')
+      const animated = cameraAnimating ||
+        (!quiet.matches && (data.links.length > 0 || Boolean(focus) || prefs.globeMode === 'nebula-globe'))
 
       if ((animated || dirty) && width > 0 && height > 0) {
-        if (dpr !== Math.min(devicePixelRatio || 1, 2)) scale()
         lastDraw = { state: current, lon: view.lon, lat: view.lat, zoom: view.zoom, moving: cameraAnimating }
         hits.current = renderGlobe(ctx, data, {
           ...view,
           width,
           height,
+          dpr,
           time,
           mode: prefs.globeMode,
           light: tone === 'light',
@@ -397,16 +400,6 @@ export function GlobeCanvas({
     setFocus(nodeId)
     setPeerId(String(link.source.id) === nodeId ? String(link.target.id) : String(link.source.id))
     setHover(undefined)
-    const a = link.sourceGeo,
-      b = link.targetGeo
-    if (a && b) {
-      const [x, y, z] = greatCircle(unit(a.lat, a.lng), unit(b.lat, b.lng), 0.5)
-      flyTo({
-        lon: (Math.atan2(x, z) * 180) / Math.PI,
-        lat: (Math.asin(Math.max(-1, Math.min(1, y))) * 180) / Math.PI,
-        zoom: initialView.zoom,
-      })
-    }
   }
   function connect(id: string) {
     if (!focus || id === focus) {
@@ -596,13 +589,10 @@ export function GlobeCanvas({
                   disabled={flat}
                   aria-pressed={config.globeAutoRotate}
                   onClick={() => {
-                    if (!config.globeAutoRotate) {
-                      selectNode('', false)
-                      cameraTarget.current = null
-                      velocity.current = { lon: 0, lat: 0 }
-                      resumeCanvas.current()
-                    }
+                    cameraTarget.current = null
+                    velocity.current = { lon: 0, lat: 0 }
                     onChange({ globeAutoRotate: !config.globeAutoRotate })
+                    resumeCanvas.current()
                   }}
                 >
                   <RotateCcw size={15} />

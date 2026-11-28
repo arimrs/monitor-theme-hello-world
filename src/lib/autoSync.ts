@@ -37,6 +37,7 @@ async function fillMissingAsn(fleet: Node[], meta: MetaMap) {
     const next = readMeta(site.nodeMetaJson)
     for (const [id, fields] of entries) {
       const current = next[id] ?? {}
+      const canMarkIp = !current.city && current.lat === undefined && current.lng === undefined
       const merged = {
         ...current,
         asn: normalizeAsn(current.asn) ? current.asn : fields.asn,
@@ -44,6 +45,7 @@ async function fillMissingAsn(fleet: Node[], meta: MetaMap) {
         city: current.city || fields.city,
         lat: current.lat ?? fields.lat,
         lng: current.lng ?? fields.lng,
+        geoSource: current.geoSource ?? (canMarkIp ? fields.geoSource : undefined),
       }
       if (JSON.stringify(merged) === JSON.stringify(current)) continue
       next[id] = merged

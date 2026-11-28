@@ -290,7 +290,7 @@ test('POP and provider ASN hints cover nine sample nodes, including co-located D
     ['Demo Worldstream NL', 'NL', 'AMS2', 'AS49981'],
     ['Demo Quicksrv NL', 'NL', 'AMS3', 'AS49544'],
     ['Demo RackNerd CA', 'CA', 'YYZ', 'AS36352'],
-    ['Demo LightLayer US', 'US', 'SJC', 'AS139317'],
+    ['Demo LightLayer US', 'US', 'LAX', 'AS139317'],
     ['Demo InterServer US', 'US', 'EWR', 'AS19318'],
     ['Demo Cloudleadinn GB', 'GB', 'LON', 'AS202425'],
     ['Demo GreenCloud JP', 'JP', 'TYO', 'AS139341'],

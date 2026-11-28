@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchHistory, useVisible } from './api'
 import { jsonObject } from './config'
-import { cityRules, nodeGeo } from './geo'
+import { calibrateBeaconsByRtt, cityRules, locateNode } from './geo'
 import { finite, isId, pingSeries } from './protocol'
 import type { Geo, History, MetaMap, Node, NodeMeta, Ping } from './types'
 
@@ -154,9 +154,19 @@ export function buildMesh(
   rulesText: string,
   mappingText: string,
 ) {
+  return buildFleetTopology(nodes, probesById, meta, rulesText, mappingText).links
+}
+
+export function buildFleetTopology(
+  nodes: Node[],
+  probesById: ReadonlyMap<string, Probe[]>,
+  meta: MetaMap,
+  rulesText: string,
+  mappingText: string,
+) {
   const rules = cityRules(rulesText)
   const mapping = jsonObject(mappingText)
-  const locations = new Map(nodes.map((node) => [String(node.id), nodeGeo(node, meta[String(node.id)], rules)]))
+  const locations = new Map(nodes.map((node) => [String(node.id), locateNode(node, meta[String(node.id)], rules)]))
   const peers = new Map(nodes.map((node) => [String(node.id), asnFor(node, meta[String(node.id)]).asn]))
   const pairs = new Map<string, MeshLink>()
   for (const source of nodes) {
@@ -184,8 +194,6 @@ export function buildMesh(
         source,
         target,
         probe,
-        sourceGeo: locations.get(id),
-        targetGeo: locations.get(targetId),
         sourceAsn: peers.get(id) ?? '',
         targetAsn: peers.get(targetId) ?? '',
       })
@@ -194,7 +202,13 @@ export function buildMesh(
   for (const link of pairs.values()) {
     link.reverse = pairs.get(JSON.stringify([String(link.target.id), String(link.source.id)]))?.probe
   }
-  return [...pairs.values()]
+  const links = [...pairs.values()]
+  const geography = calibrateBeaconsByRtt(nodes, locations, links)
+  for (const link of links) {
+    link.sourceGeo = geography.get(String(link.source.id))
+    link.targetGeo = geography.get(String(link.target.id))
+  }
+  return { links, geography }
 }
 
 export const latencyColor = (value: number | null, loss = 0) =>

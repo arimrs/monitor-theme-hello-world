@@ -1,0 +1,11 @@
+[
+  ["Kite Relay", "JP", "Tokyo", 35.6762, 139.6503, "Asia Pacific"],
+  ["Juniper Relay", "SG", "Singapore", 1.3521, 103.8198, "Asia Pacific"],
+  ["Marble Relay", "HK", "Hong Kong", 22.3193, 114.1694, "Asia Pacific"],
+  ["Cinder Relay", "DE", "Frankfurt", 50.1109, 8.6821, "Europe"],
+  ["Nimbus Relay", "NL", "Amsterdam", 52.3676, 4.9041, "Europe"],
+  ["Rowan Relay", "GB", "London", 51.5074, -0.1278, "Europe"],
+  ["Orchid Relay", "US", "Los Angeles", 34.0522, -118.2437, "North America"],
+  ["Aster Relay", "US", "New York", 40.7128, -74.0060, "North America"],
+  ["Cedar Relay", "CA", "Toronto", 43.6532, -79.3832, "North America"]
+]

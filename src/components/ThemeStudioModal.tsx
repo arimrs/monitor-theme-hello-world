@@ -44,10 +44,9 @@ const topology = [
   'cityRulesText',
 ] as const
 const finance = ['baseCurrency', 'exchangeRatesJson', 'showBackhaulSection'] as const
-const site = ['cardLatencyRulesText', 'lookingGlassJson', 'alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
+const site = ['cardLatencyRulesText', 'alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
 const settingExamples = {
   cardLatencyRulesText: '电信=上海电信\n联通=北京联通\n移动=广东移动\n香港=HKG\n德国=19',
-  lookingGlassJson: '{"1": "https://lg.example.com"}\n[LG:https://lg.example.com]',
 }
 const studioTabs = [
   { title: '外观与背景', icon: Palette },
@@ -157,7 +156,7 @@ function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { k
               />
             )}
             <small>{field.help}</small>
-            {(key === 'cardLatencyRulesText' || key === 'lookingGlassJson') && (
+            {key === 'cardLatencyRulesText' && (
               <code className="setting-example">{settingExamples[key]}</code>
             )}
           </label>
@@ -219,7 +218,7 @@ function MetadataTable({
   const setText = (
     key: 'city' | 'asn' | 'asnOrg' | 'renewDate' | 'expireDate' | 'currency' | 'billingCycle',
     text: string,
-  ) => update({ [key]: text })
+  ) => update(key === 'city' ? { city: text, geoSource: 'manual' } : { [key]: text })
   return (
     <>
       <h3 className="studio-subheading">{admin ? '节点续费与元数据管理' : '节点元数据'}</h3>
@@ -382,7 +381,7 @@ function MetadataTable({
                 max="90"
                 step="any"
                 value={value.lat ?? ''}
-                onChange={(e) => update({ lat: editNumber(e.target.value) })}
+                onChange={(e) => update({ lat: editNumber(e.target.value), geoSource: 'manual' })}
               />
             </label>
             <label className="setting">
@@ -394,7 +393,7 @@ function MetadataTable({
                 max="180"
                 step="any"
                 value={value.lng ?? ''}
-                onChange={(e) => update({ lng: editNumber(e.target.value) })}
+                onChange={(e) => update({ lng: editNumber(e.target.value), geoSource: 'manual' })}
               />
             </label>
             {(
@@ -602,7 +601,14 @@ function AdminTools({
             execute(async () => {
               const result = await discoverNodes(await adminNodes())
               const next = readMeta(config.nodeMetaJson)
-              for (const [id, value] of Object.entries(result.meta)) next[id] = { ...next[id], ...value }
+              for (const [id, { city, lat, lng, geoSource, ...network }] of Object.entries(result.meta)) {
+                const current = next[id]
+                next[id] = current?.geoSource === 'manual'
+                  ? { ...current, ...network }
+                  : { ...current, ...network, ...(geoSource && {
+                    city: city ?? current?.city, lat: lat ?? current?.lat, lng: lng ?? current?.lng, geoSource,
+                  }) }
+              }
               if (Object.keys(result.meta).length) patch({ nodeMetaJson: JSON.stringify(next, null, 2) })
               return `已识别 ${Object.keys(result.meta).length} 台${result.missed.length ? `，未识别：${result.missed.join('、')}` : ''}。可在保存设置中提交。`
             })

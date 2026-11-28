@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-demo/
 release/
 theme.tar.gz
 theme.tar.gz.sha256

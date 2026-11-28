@@ -1,4 +1,4 @@
-// NASA Blue Marble shaded relief, equirectangular, via NASA GIBS.
+// NASA Blue Marble Next Generation with Topography and Bathymetry, December 2004.
 let relief: Promise<ImageData> | undefined
 export function loadEarthRelief() {
   if (!relief) {
@@ -23,7 +23,6 @@ export function loadEarthRelief() {
 }
 
 type SphereLut = {
-  size: number
   count: number
   offset: Uint32Array
   east: Float32Array
@@ -33,6 +32,16 @@ type SphereLut = {
   canvas: HTMLCanvasElement
   ctx: CanvasRenderingContext2D
   pixels: ImageData
+  texture?: TextureLut
+}
+
+type TextureLut = {
+  image: ImageData
+  lat: number
+  u: Float32Array
+  top: Uint32Array
+  bottom: Uint32Array
+  weight: Float32Array
 }
 
 const lutCache = new Map<number, SphereLut>()
@@ -76,7 +85,6 @@ function getSphereLut(size: number): SphereLut {
   const ctx = canvas.getContext('2d')!
   const pixels = ctx.createImageData(size, size)
   const lut: SphereLut = {
-    size,
     count,
     offset: tmpOffset.slice(0, count),
     east: tmpEast.slice(0, count),
@@ -91,50 +99,86 @@ function getSphereLut(size: number): SphereLut {
   return lut
 }
 
-// Inverse orthographic projection using a cached per-size sphere LUT and pooled canvas
-// so dragging and inertial glide sustain locked 60Hz+ frame rates.
-export function shadedEarth(texture: ImageData, lon: number, lat: number, diameter: number, interactive = false) {
-  const target = interactive
-    ? Math.min(192, Math.max(96, Math.round(diameter * 0.42)))
-    : Math.min(480, Math.max(120, Math.ceil(diameter)))
-  // Quantize size to multiples of 16 to maximize LUT/canvas reuse across zoom steps.
-  const size = Math.max(64, Math.round(target / 16) * 16)
+export function preloadEarthRelief() {
+  void loadEarthRelief().then(() => {
+    const warm = () => {
+      getSphereLut(320)
+      getSphereLut(720)
+    }
+    if ('requestIdleCallback' in window) window.requestIdleCallback(warm, { timeout: 500 })
+    else setTimeout(warm, 0)
+  }).catch(() => {})
+}
+
+// Latitude changes the inverse projection. A spin at a fixed latitude only needs a horizontal texture offset.
+function textureLut(lut: SphereLut, image: ImageData, lat: number) {
+  const existing = lut.texture
+  if (existing?.image === image && existing.lat === lat) return existing
+  const { count, east, north, front } = lut
+  const projection = existing ?? {
+    image, lat,
+    u: new Float32Array(count),
+    top: new Uint32Array(count),
+    bottom: new Uint32Array(count),
+    weight: new Float32Array(count),
+  }
+  projection.image = image
+  projection.lat = lat
+  const { u, top, bottom, weight } = projection
+  const rad = Math.PI / 180
+  const sin = Math.sin(lat * rad)
+  const cos = Math.cos(lat * rad)
+  for (let i = 0; i < count; i++) {
+    const n = north[i]
+    const f = front[i]
+    const latitude = Math.asin(Math.max(-1, Math.min(1, n * cos + f * sin)))
+    const longitude = Math.atan2(east[i], f * cos - n * sin)
+    u[i] = (0.5 + longitude / (2 * Math.PI)) * image.width - 0.5
+    const v = Math.min(image.height - 1, Math.max(0, (0.5 - latitude / Math.PI) * image.height - 0.5))
+    const v0 = Math.floor(v)
+    top[i] = v0 * image.width * 4
+    bottom[i] = Math.min(v0 + 1, image.height - 1) * image.width * 4
+    weight[i] = v - v0
+  }
+  lut.texture = projection
+  return projection
+}
+
+function bilinear(src: Uint8ClampedArray, tl: number, tr: number, bl: number, br: number, x: number, y: number) {
+  const top = src[tl] + (src[tr] - src[tl]) * x
+  const bottom = src[bl] + (src[br] - src[bl]) * x
+  return top + (bottom - top) * y
+}
+
+export function shadedEarth(texture: ImageData, lon: number, lat: number, diameter: number, dpr: number, interactive = false) {
+  const size = interactive
+    ? Math.min(320, Math.max(192, Math.round(diameter * 0.65)))
+    : Math.min(720, Math.max(256, Math.ceil(diameter * dpr)))
   const lut = getSphereLut(size)
-  const { count, offset, east, north, front, diffuse, canvas, ctx, pixels } = lut
+  const { count, offset, diffuse, canvas, ctx, pixels } = lut
+  const { u, top, bottom, weight } = textureLut(lut, texture, lat)
   const dst = pixels.data
   const src = texture.data
   const texW = texture.width
-  const texH = texture.height
-  const texHMax = texH - 1
-
-  const rad = Math.PI / 180
-  const lonRad = lon * rad
-  const sin = Math.sin(lat * rad)
-  const cos = Math.cos(lat * rad)
-  const invTwoPi = 1 / (Math.PI * 2)
-  const invPi = 1 / Math.PI
-
+  const shift = (lon / 360) * texW
   for (let i = 0; i < count; i++) {
-    const e = east[i]
-    const n = north[i]
-    const f = front[i]
-    let sinLat = n * cos + f * sin
-    if (sinLat > 1) sinLat = 1
-    else if (sinLat < -1) sinLat = -1
-    const latitude = Math.asin(sinLat)
-    const longitude = lonRad + Math.atan2(e, f * cos - n * sin)
-    let uNorm = (longitude * invTwoPi + 1.5) % 1
-    if (uNorm < 0) uNorm += 1
-    const u = (uNorm * texW) | 0
-    let v = ((0.5 - latitude * invPi) * texH) | 0
-    if (v > texHMax) v = texHMax
-    else if (v < 0) v = 0
-    const sIdx = (v * texW + u) << 2
+    const sample = u[i] + shift
+    const left = Math.floor(sample)
+    const x = sample - left
+    const u0 = left < 0 ? left + texW : left >= texW ? left - texW : left
+    const u1 = (u0 + 1 === texW ? 0 : u0 + 1) * 4
+    const row0 = top[i]
+    const row1 = bottom[i]
+    const tl = row0 + u0 * 4
+    const tr = row0 + u1
+    const bl = row1 + u0 * 4
+    const br = row1 + u1
+    const y = weight[i]
     const dIdx = offset[i]
     const shade = diffuse[i]
-    dst[dIdx] = src[sIdx] * shade
-    dst[dIdx + 1] = src[sIdx + 1] * shade + 4
-    dst[dIdx + 2] = src[sIdx + 2] * shade + 12
+    dst[dIdx] = bilinear(src, tl, tr, bl, br, x, y) * shade
+    dst[dIdx + 1] = bilinear(src, tl + 1, tr + 1, bl + 1, br + 1, x, y) * shade + 4
+    dst[dIdx + 2] = bilinear(src, tl + 2, tr + 2, bl + 2, br + 2, x, y) * shade + 12
     dst[dIdx + 3] = 255
   }
   ctx.putImageData(pixels, 0, 0)
