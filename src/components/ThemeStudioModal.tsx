@@ -1,0 +1,725 @@
+import { parseTrafficLedger } from '../lib/trafficLedger'
+import { bytes } from '../lib/protocol'
+import { useMemo, useState, type FormEvent } from 'react'
+import {
+  ArrowRight,
+  Check,
+  Database,
+  Globe2,
+  Palette,
+  RotateCcw,
+  Save,
+  Satellite,
+  SlidersHorizontal,
+  WalletCards,
+} from 'lucide-react'
+import { adminNodes, discoverNodes, getTasks, meshPlan, provisionMesh, syncNodeFinance } from '../lib/admin'
+import { accentColors } from '../lib/accents'
+import { fields } from '../lib/config'
+import { cycleLabels, currency } from '../lib/finance'
+import { readMeta } from '../lib/geo'
+import { finite, flag } from '../lib/protocol'
+import type { Carrier, Config, Node, NodeMeta } from '../lib/types'
+import { asnFor } from '../lib/mesh'
+import { imagePresets, mediaUrl } from './AmbientBackdrop'
+import { Chip, Drawer, Glass } from './UI'
+
+const appearance = fields
+  .slice(
+    0,
+    fields.findIndex((field) => field.key === 'showGlobe'),
+  )
+  .map((field) => field.key as keyof Config)
+const topology = [
+  'showGlobe',
+  'globeMode',
+  'globeAutoRotate',
+  'showMeshArcs',
+  'showAsnLabels',
+  'meshRefreshSec',
+  'showMeshMatrix',
+  'meshProbeMappingJson',
+  'routeHopsJson',
+  'cityRulesText',
+] as const
+const finance = ['showFinanceBar', 'baseCurrency', 'exchangeRatesJson', 'showBackhaulSection'] as const
+const site = ['alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
+const studioTabs = [
+  { title: '外观与背景', icon: Palette },
+  { title: '地球与互联', icon: Globe2 },
+  { title: '流量与续费校准', icon: WalletCards },
+  { title: '保存设置', icon: Save },
+]
+
+type Props = {
+  config: Config
+  nodes: Node[]
+  admin: boolean
+  close: () => void
+  patch: (patch: Partial<Config>) => void
+  save: () => Promise<void>
+  reset: () => void
+  onCalibrate: (id: string) => void
+  refreshMesh: () => void
+}
+
+function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { keys: readonly (keyof Config)[] }) {
+  return (
+    <div className="settings-grid">
+      {keys.map((key) => {
+        const field = fields.find((item) => item.key === key)
+        if (!field) return null
+        if (
+          (key === 'bgImageUrl' && config.bgType !== 'image') ||
+          (key === 'bgVideoUrl' && config.bgType !== 'video') ||
+          (key === 'auroraPreset' && config.bgType !== 'aurora')
+        )
+          return null
+        const value = config[key]
+        const set = (value: string | number | boolean) => patch({ [key]: value })
+        if (key === 'accentPreset')
+          return (
+            <div className="setting field-wide" key={key}>
+              <span className="input-label">{field.label}</span>
+              <div className="swatch-row">
+                {field.options?.map((option) => (
+                  <button
+                    key={option.value}
+                    className="swatch"
+                    title={option.label}
+                    aria-label={option.label}
+                    aria-pressed={value === option.value && !config.customAccentHex}
+                    style={{ background: accentColors[option.value] }}
+                    onClick={() => patch({ accentPreset: option.value, customAccentHex: '' })}
+                  >
+                    {value === option.value && !config.customAccentHex && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+              <small>{field.help}</small>
+            </div>
+          )
+        return (
+          <label
+            key={key}
+            className={`setting ${field.type === 'text' || ['bgImageUrl', 'bgVideoUrl'].includes(key) ? 'field-wide' : ''}`}
+          >
+            <span className="input-label">
+              {field.label}
+              {field.type === 'number' && <b>{String(value)}</b>}
+              {field.type === 'boolean' && (
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={Boolean(value)}
+                  onChange={(event) => set(event.target.checked)}
+                />
+              )}
+            </span>
+            {field.type === 'select' && (
+              <select className="control" value={String(value)} onChange={(event) => set(event.target.value)}>
+                {field.options?.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {field.type === 'number' && (
+              <input
+                type="range"
+                min={field.min}
+                max={field.max}
+                value={Number(value)}
+                onChange={(event) => set(Number(event.target.value))}
+              />
+            )}
+            {field.type === 'string' && (
+              <input
+                className="control"
+                value={String(value)}
+                placeholder={key === 'customAccentHex' ? '#A892FF' : undefined}
+                onChange={(event) => set(event.target.value)}
+              />
+            )}
+            {field.type === 'text' && (
+              <textarea
+                className="control"
+                rows={key === 'routeHopsJson' ? 6 : 3}
+                value={String(value)}
+                spellCheck={false}
+                onChange={(event) => set(event.target.value)}
+              />
+            )}
+            <small>{field.help}</small>
+          </label>
+        )
+      })}
+    </div>
+  )
+}
+
+function ImageGallery({ config, patch }: Pick<Props, 'config' | 'patch'>) {
+  if (config.bgType !== 'image') return null
+  return (
+    <div className="image-gallery" aria-label="内置图像预设">
+      {imagePresets.map((item) => (
+        <button
+          key={item.url}
+          aria-pressed={config.bgImageUrl === item.url}
+          onClick={() => patch({ bgImageUrl: item.url })}
+        >
+          <img alt="" src={item.url} />
+          <span>{item.name}</span>
+        </button>
+      ))}
+      {config.bgImageUrl &&
+        !imagePresets.some((item) => item.url === config.bgImageUrl) &&
+        mediaUrl(config.bgImageUrl) && (
+          <figure>
+            <img src={mediaUrl(config.bgImageUrl)} alt="自定义背景预览" referrerPolicy="no-referrer" />
+            <figcaption>图像预览</figcaption>
+          </figure>
+        )}
+    </div>
+  )
+}
+
+function MetadataTable({
+  nodes,
+  config,
+  patch,
+  admin,
+  execute,
+  onCalibrate,
+}: Pick<Props, 'onCalibrate' | 'nodes' | 'config' | 'patch' | 'admin'> & {
+  execute: (job: () => Promise<string>) => void
+}) {
+  const book = parseTrafficLedger(config.trafficLedgerJson)
+  const archived = Object.values(book.nodes).filter((e) => e.retired)
+  const [unit, setUnit] = useState('GiB')
+  const factor = unit === 'GiB' ? 2 ** 30 : 2 ** 40
+  const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
+  const [selected, setSelected] = useState('')
+  const [clearExpiry, setClearExpiry] = useState(false)
+  const node = nodes.find((item) => String(item.id) === selected) ?? nodes[0]
+  const id = node ? String(node.id) : ''
+  const value = Object.hasOwn(meta, id) ? meta[id] : {}
+  const update = (changes: NodeMeta) =>
+    patch({ nodeMetaJson: JSON.stringify({ ...meta, [id]: { ...value, ...changes } }, null, 2) })
+  const editNumber = (input: string) => (input === '' ? undefined : Number(input))
+  const setText = (
+    key: 'city' | 'asn' | 'asnOrg' | 'renewDate' | 'expireDate' | 'currency' | 'billingCycle',
+    text: string,
+  ) => update({ [key]: text })
+  return (
+    <>
+      <h3 className="studio-subheading">节点续费与元数据管理</h3>
+      {nodes.length > 0 ? (
+        <div className="table-overflow studio-table">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>节点</th>
+                <th>自治号 / 机房</th>
+                <th>价格 / 到期</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {nodes.map((item) => {
+                const override = meta[String(item.id)]
+                const peer = asnFor(item, override)
+                const amount = override?.price ?? item.price
+                return (
+                  <tr key={item.id} data-selected={String(item.id) === id}>
+                    <th scope="row">
+                      {flag(item.country)} {item.name}
+                    </th>
+                    <td>
+                      {peer.asn || '—'}
+                      {peer.inferred && ' ≈'}
+                      <small className="table-secondary">{override?.city || peer.org}</small>
+                    </td>
+                    <td>
+                      {finite(amount) ? currency(amount, override?.currency || item.currency || 'CNY') : '—'}
+                      <small className="table-secondary">{override?.expireDate || item.expires_at || '—'}</small>
+                    </td>
+                    <td>
+                      <button
+                        className="control"
+                        aria-pressed={String(item.id) === id}
+                        onClick={() => {
+                          setSelected(String(item.id))
+                          setClearExpiry(false)
+                        }}
+                      >
+                        编辑
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted">当前没有可编辑的节点。</p>
+      )}
+      {node && (
+        <Glass className="metadata-editor" key={id}>
+          <h4>
+            {flag(node.country)} {node.name}
+          </h4>
+          <button className="control" onClick={() => onCalibrate(id)}>
+            流量校准
+          </button>
+          <div className="settings-grid">
+            <label className="setting">
+              <span className="input-label">续费日期</span>
+              <input
+                className="control"
+                type="date"
+                value={value.renewDate ?? ''}
+                onChange={(e) => setText('renewDate', e.target.value)}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">到期日期</span>
+              <input
+                className="control"
+                type="date"
+                value={value.expireDate ?? ''}
+                onChange={(e) => {
+                  setText('expireDate', e.target.value)
+                  if (e.target.value) setClearExpiry(false)
+                }}
+              />
+              <small>Hub 到期日期 {node.expires_at || '—'}</small>
+            </label>
+            <label className="setting">
+              <span className="input-label">价格</span>
+              <input
+                className="control"
+                type="number"
+                min="0"
+                step="0.01"
+                value={value.price ?? ''}
+                placeholder={String(node.price ?? '')}
+                onChange={(e) => update({ price: editNumber(e.target.value) })}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">币种</span>
+              <input
+                className="control"
+                value={value.currency ?? ''}
+                maxLength={3}
+                placeholder={node.currency || 'CNY'}
+                onChange={(e) => setText('currency', e.target.value.toUpperCase())}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">付款周期</span>
+              <input
+                className="control"
+                list="cycle-options"
+                value={value.billingCycle ?? ''}
+                placeholder={node.billing_cycle || 'monthly'}
+                onChange={(e) => setText('billingCycle', e.target.value)}
+              />
+              <datalist id="cycle-options">
+                {Object.entries(cycleLabels).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+                <option value="60m">60 个月</option>
+              </datalist>
+              <small>支持 1m–1200m 及命名周期。</small>
+            </label>
+            <label className="setting">
+              <span className="input-label">ASN 自治号</span>
+              <input
+                className="control"
+                value={value.asn ?? ''}
+                placeholder={asnFor(node).asn || 'AS12345'}
+                onChange={(e) => setText('asn', e.target.value)}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">运营商 / 机房</span>
+              <input
+                className="control"
+                value={value.asnOrg ?? ''}
+                onChange={(e) => setText('asnOrg', e.target.value)}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">城市</span>
+              <input
+                className="control"
+                value={value.city ?? ''}
+                onChange={(e) => setText('city', e.target.value)}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">纬度</span>
+              <input
+                className="control"
+                type="number"
+                min="-90"
+                max="90"
+                step="any"
+                value={value.lat ?? ''}
+                onChange={(e) => update({ lat: editNumber(e.target.value) })}
+              />
+            </label>
+            <label className="setting">
+              <span className="input-label">经度</span>
+              <input
+                className="control"
+                type="number"
+                min="-180"
+                max="180"
+                step="any"
+                value={value.lng ?? ''}
+                onChange={(e) => update({ lng: editNumber(e.target.value) })}
+              />
+            </label>
+            {(
+              [
+                ['ct', '电信', 'CN2 GIA'],
+                ['cu', '联通', '9929'],
+                ['cm', '移动', 'CMIN2'],
+              ] as [Carrier, string, string][]
+            ).map(([key, label, placeholder]) => (
+              <label key={key} className="setting">
+                <span className="input-label">{label}回程标签</span>
+                <input
+                  className="control"
+                  value={value.routes?.[key] ?? ''}
+                  placeholder={placeholder}
+                  onChange={(e) => update({ routes: { ...value.routes, [key]: e.target.value } })}
+                />
+              </label>
+            ))}
+          </div>
+          {admin && (
+            <div className="metadata-sync">
+              {!value.expireDate && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={clearExpiry}
+                    onChange={(event) => setClearExpiry(event.target.checked)}
+                  />{' '}
+                  清除 Hub 到期日期
+                </label>
+              )}
+              <button
+                className="control"
+                onClick={() =>
+                  execute(async () => {
+                    await syncNodeFinance(node, value, clearExpiry)
+                    return `已同步 ${node.name} 的账单字段`
+                  })
+                }
+              >
+                <Database size={15} /> 同步价格/到期至 Hub
+              </button>
+            </div>
+          )}
+        </Glass>
+      )}
+      <details className="studio-json">
+        <summary>高级编辑 · 节点元数据 JSON</summary>
+        <Settings keys={['nodeMetaJson']} config={config} patch={patch} />
+      </details>
+      <h3 className="studio-subheading">流量累计账本</h3>
+      <p>
+        已归档 {archived.length} 台 · {bytes(archived.reduce((sum, e) => sum + e.totalRx + e.totalTx, 0))}
+      </p>
+      <div className="settings-grid">
+        <label>
+          历史基准单位{' '}
+          <select className="control" value={unit} onChange={(e) => setUnit(e.target.value)}>
+            <option>GiB</option>
+            <option>TiB</option>
+          </select>
+        </label>
+        {(['baselineRx', 'baselineTx'] as const).map((key) => (
+          <label key={key}>
+            {key === 'baselineRx' ? '入站' : '出站'}历史基准{' '}
+            <input
+              className="control"
+              type="number"
+              min="0"
+              step="any"
+              value={book[key] === undefined ? '' : book[key]! / factor}
+              onChange={(e) =>
+                patch({
+                  trafficLedgerJson: JSON.stringify({
+                    ...book,
+                    [key]:
+                      e.target.value === '' ? undefined : Math.max(0, Math.round(Number(e.target.value) * factor)),
+                  }),
+                })
+              }
+            />
+          </label>
+        ))}
+        <button
+          className="control"
+          disabled={!archived.length}
+          onClick={() =>
+            patch({
+              trafficLedgerJson: JSON.stringify({
+                ...book,
+                nodes: Object.fromEntries(Object.entries(book.nodes).filter(([, e]) => !e.retired)),
+              }),
+            })
+          }
+        >
+          清空已删节点归档
+        </button>
+      </div>
+      <Settings keys={finance} config={config} patch={patch} />
+    </>
+  )
+}
+
+function AdminTools({
+  config,
+  patch,
+  refreshMesh,
+  execute,
+  busy,
+}: Pick<Props, 'config' | 'patch' | 'refreshMesh'> & {
+  execute: (job: () => Promise<string>) => void
+  busy: boolean
+}) {
+  const [port, setPort] = useState('443')
+  const [preview, setPreview] = useState<ReturnType<typeof meshPlan>>()
+  const handlePreview = (event: FormEvent) => {
+    event.preventDefault()
+    execute(async () => {
+      const next = meshPlan(await adminNodes(), await getTasks(), Number(port))
+      setPreview(next)
+      return `预览已生成 · ${next.planned.length} 个目标`
+    })
+  }
+  return (
+    <div className="admin-tools">
+      <Glass className="admin-tool">
+        <h3>
+          <Satellite size={17} /> VPS 互测任务
+        </h3>
+        <p>由各节点使用 TCP 探针，每 60 秒检测其他节点。填写已开放且允许互测的服务端口。</p>
+        <form className="mesh-port" onSubmit={handlePreview}>
+          <label>
+            TCP 端口{' '}
+            <input
+              className="control"
+              type="number"
+              min="1"
+              max="65535"
+              required
+              value={port}
+              onChange={(event) => {
+                setPort(event.target.value)
+                setPreview(undefined)
+              }}
+            />
+          </label>
+          <button className="control" disabled={busy}>
+            预览任务 <ArrowRight size={15} />
+          </button>
+        </form>
+        {preview && (
+          <div className="task-preview">
+            {!preview.planned.length && <p>当前没有待部署的任务。</p>}
+            {preview.planned.map((item) => (
+              <div key={item.target}>
+                <strong>{item.name}</strong>
+                <small>
+                  {item.target} · {item.task ? '复用' : '新建'} · 分配 {item.consumerIds.length} 台
+                </small>
+              </div>
+            ))}
+            {preview.skipped.length > 0 && (
+              <details>
+                <summary>跳过 {preview.skipped.length} 项</summary>
+                <ul>
+                  {preview.skipped.map((entry, index) => (
+                    <li key={index}>{entry}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {preview.planned.length > 0 && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  execute(async () => {
+                    const result = await provisionMesh(await adminNodes(), Number(port))
+                    setPreview(undefined)
+                    refreshMesh()
+                    if (result.failures.length)
+                      throw new Error(
+                        `已新建 ${result.created} 条，分配 ${result.applied} 项。部分失败：${result.failures.join('；')}`,
+                      )
+                    return `已新建 ${result.created} 条，分配 ${result.applied} 项，跳过 ${result.skipped} 项。首批探测写入后会显示实测链路。`
+                  })
+                }
+              >
+                补齐缺失互测
+              </button>
+            )}
+          </div>
+        )}
+      </Glass>
+      <Glass className="admin-tool">
+        <h3>
+          <Globe2 size={17} /> ASN 与地理信息
+        </h3>
+        <p>识别时将节点的公网 IP 提交给 ipwho.is，必要时改用 ipapi.co 或 ip.sb。识别结果保存在主题草稿中。</p>
+        <button
+          className="control"
+          disabled={busy}
+          onClick={() =>
+            execute(async () => {
+              const result = await discoverNodes(await adminNodes())
+              const next = readMeta(config.nodeMetaJson)
+              for (const [id, value] of Object.entries(result.meta)) next[id] = { ...next[id], ...value }
+              if (Object.keys(result.meta).length) patch({ nodeMetaJson: JSON.stringify(next, null, 2) })
+              return `已识别 ${Object.keys(result.meta).length} 台${result.missed.length ? `，未识别：${result.missed.join('、')}` : ''}。可在保存设置中提交。`
+            })
+          }
+        >
+          重新识别 ASN
+        </button>
+      </Glass>
+    </div>
+  )
+}
+
+export function ThemeStudioModal({
+  config,
+  nodes,
+  admin,
+  close,
+  patch,
+  save,
+  reset,
+  refreshMesh,
+  onCalibrate,
+}: Props) {
+  const [tab, setTab] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ message: string; ok: boolean }>()
+  const execute = (job: () => Promise<string>) => {
+    if (busy) return
+    setBusy(true)
+    setFeedback(undefined)
+    void job()
+      .then((message) => setFeedback({ message, ok: true }))
+      .catch((error: unknown) => setFeedback({ message: (error as Error).message, ok: false }))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <Drawer title="主题工坊" description="HELLO WORLD STUDIO" close={close} className="studio-drawer">
+      <div className="studio-tabs scroll-x" aria-label="主题工坊页面">
+        {studioTabs.map(({ title, icon: Icon }, index) => (
+          <button
+            key={title}
+            aria-pressed={tab === index}
+            onClick={() => {
+              setTab(index)
+              setFeedback(undefined)
+            }}
+          >
+            <Icon size={16} />
+            {title}
+          </button>
+        ))}
+      </div>
+      <div className="drawer-content studio-body">
+        {tab === 0 && (
+          <>
+            <Settings keys={appearance} config={config} patch={patch} />
+            <ImageGallery config={config} patch={patch} />
+          </>
+        )}
+        {tab === 1 && (
+          <>
+            <Settings keys={topology} config={config} patch={patch} />
+            {admin && (
+              <AdminTools config={config} patch={patch} refreshMesh={refreshMesh} execute={execute} busy={busy} />
+            )}
+          </>
+        )}
+        {tab === 2 && (
+          <MetadataTable
+            onCalibrate={onCalibrate}
+            nodes={nodes}
+            config={config}
+            patch={patch}
+            admin={admin}
+            execute={execute}
+          />
+        )}
+        {tab === 3 && (
+          <>
+            <div className="studio-save-status">
+              <SlidersHorizontal size={21} />
+              <div>
+                <strong>{admin ? '站点设置' : '本机偏好'}</strong>
+                <p>
+                  {admin
+                    ? '站点保存生效后，访客仍可使用自己的显示偏好。'
+                    : '偏好保存在当前浏览器。登录管理员账号后可以保存站点设置。'}
+                </p>
+              </div>
+              <Chip tone="violet">{admin ? 'Hub' : '本机'}</Chip>
+            </div>
+            <Settings keys={site} config={config} patch={patch} />
+            <button
+              className="control"
+              disabled={busy}
+              onClick={() => {
+                reset()
+                setFeedback({ message: '已预览默认设置，可点击保存提交。', ok: true })
+              }}
+            >
+              <RotateCcw size={15} /> 恢复默认
+            </button>
+          </>
+        )}
+      </div>
+      <footer className="studio-footer">
+        {feedback && (
+          <p role="status" className={feedback.ok ? 'success-notice' : 'error-notice'}>
+            {feedback.message}
+          </p>
+        )}
+        <div className="studio-footer-actions">
+          <small>{busy ? '正在处理…' : '修改会即时预览'}</small>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              execute(async () => {
+                await save()
+                return admin ? '已保存到站点配置' : '已保存本机预览偏好'
+              })
+            }
+          >
+            <Save size={16} /> {admin ? '保存到站点配置 (Hub)' : '保存为本机预览偏好'}
+          </button>
+        </div>
+      </footer>
+    </Drawer>
+  )
+}

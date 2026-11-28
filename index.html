@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN" data-tone="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="description" content="Hello World · 全球节点、实时互联与舰队资产" />
+    <meta name="color-scheme" content="dark light" />
+    <style>
+      html {
+        background: #090c16;
+        color-scheme: dark;
+      }
+      html[data-tone='light'] {
+        background: #edf1fb;
+        color-scheme: light;
+      }
+    </style>
+    <script>
+      ;(() => {
+        try {
+          const read = (key) => JSON.parse(localStorage.getItem(key) || '{}')
+          const mode = read('hello-world:prefs').themeMode || read('hello-world:last-site').themeMode || 'dark'
+          const hour = new Date(Date.now() + 28800000).getUTCHours()
+          const light =
+            mode === 'light' ||
+            (mode === 'beijing' && hour >= 7 && hour < 19) ||
+            (mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
+          document.documentElement.dataset.tone = light ? 'light' : 'dark'
+        } catch {}
+      })()
+    </script>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>Hello World</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

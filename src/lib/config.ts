@@ -1,0 +1,106 @@
+import manifest from '../../theme.json'
+import { fits, record, type Field } from './schema.mjs'
+import { api, requestJson, withTimeout } from './http'
+import { withHubLock } from './locks'
+import type { Config, Scalar } from './types'
+
+export { fits }
+export const fields = manifest.config.filter((field) => field.type !== 'title') as Field[]
+export const storageKey = 'hello-world:prefs'
+const siteCacheKey = 'hello-world:last-site'
+const url = `/api/themes/${manifest.short}/config`
+export const defaults = Object.fromEntries(fields.map((field) => [field.key, field.default])) as Config
+
+function readLocal(key: string) {
+  try {
+    return record(JSON.parse(localStorage.getItem(key) ?? '{}'))
+  } catch {
+    return {}
+  }
+}
+
+export function writeLocal(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function selectConfig(raw: unknown): Partial<Config> {
+  const saved = record(raw)
+  return Object.fromEntries(
+    fields.filter((field) => fits(field, saved[field.key])).map((field) => [field.key, saved[field.key]]),
+  )
+}
+
+export function localPrefs() {
+  return selectConfig(readLocal(storageKey))
+}
+
+export function initialConfig(): Config {
+  return { ...defaults, ...selectConfig(readLocal(siteCacheKey)), ...localPrefs() }
+}
+
+export function cacheSiteMode(site: Pick<Config, 'themeMode'>) {
+  writeLocal(siteCacheKey, { themeMode: site.themeMode })
+}
+
+export async function loadConfig(signal?: AbortSignal): Promise<{ site: Config; config: Config }> {
+  let saved: unknown = {}
+  try {
+    saved = await withTimeout(15_000, (request) => api<unknown>(url, { signal: request }), signal)
+  } catch {
+    /* Site configuration is optional at startup. */
+  }
+  const site = { ...defaults, ...selectConfig(saved) }
+  return { site, config: { ...site, ...localPrefs() } }
+}
+
+export function applyConfigPatch(raw: unknown, values: Partial<Config>) {
+  const next = { ...record(raw) }
+  const patch = values as Record<string, Scalar>
+  for (const field of fields) {
+    if (!Object.hasOwn(patch, field.key)) continue
+    const value = patch[field.key]
+    if (!fits(field, value)) throw new Error(`${field.label}的设置值无效`)
+    if (value === field.default) delete next[field.key]
+    else next[field.key] = value
+  }
+  return next
+}
+
+export async function saveConfig(patch: Partial<Config> | ((site: Config) => Partial<Config>)) {
+  const save = async () => {
+    const raw = await api<unknown>(url)
+    const values = typeof patch === 'function' ? patch({ ...defaults, ...selectConfig(raw) }) : patch
+    if (!Object.keys(values).length) return values
+    const request = requestJson('PUT', applyConfigPatch(raw, values))
+    if (new TextEncoder().encode(String(request.body)).byteLength > 64 * 1024) throw new Error('主题设置超过 64 KiB')
+    await api(url, request)
+    return values
+  }
+  return withHubLock('hello-world:config-save', save)
+}
+
+export function saveLocal(values: Partial<Config>) {
+  if (!writeLocal(storageKey, selectConfig(values))) throw new Error('浏览器未能保存本机设置')
+}
+
+export function jsonObject(value: string) {
+  try {
+    return record(JSON.parse(value))
+  } catch {
+    return {}
+  }
+}
+
+export function resolveTone(mode: Config['themeMode'], prefersLight: boolean, now = Date.now()) {
+  if (mode === 'system') return prefersLight ? 'light' : 'dark'
+  if (mode === 'beijing') {
+    const hour = new Date(now + 28_800_000).getUTCHours()
+    return hour >= 7 && hour < 19 ? 'light' : 'dark'
+  }
+  return mode
+}

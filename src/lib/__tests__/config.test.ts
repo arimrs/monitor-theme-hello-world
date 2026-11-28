@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import manifest from '../../../theme.json'
+import { applyConfigPatch, defaults, fields, loadConfig, resolveTone, saveConfig, selectConfig } from '../config'
+import { fits, validateManifest } from '../schema.mjs'
+
+test('complete manifest follows the hub contract and declares every editable setting exactly once', () => {
+  assert.deepEqual(validateManifest(manifest), [])
+  assert.equal(manifest.short, 'hello-world')
+  assert.equal(manifest.version, '1.0.0')
+  assert.equal(defaults.globeMode, 'liquid-globe')
+  assert.equal(defaults.globeAutoRotate, false)
+  assert.equal(defaults.accentPreset, 'glacier')
+  assert.equal(defaults.auroraPreset, 'obsidian')
+  assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
+  assert.equal(fields.length, 37)
+  assert.equal(defaults.trafficLedgerJson, '{}')
+  assert.equal(defaults.routeHopsJson, '{}')
+  assert.equal(Object.keys(defaults).length, fields.length)
+  for (const field of fields) assert.ok(fits(field, defaults[field.key as keyof typeof defaults]))
+})
+
+test('schema rejects malformed defaults, ranges, duplicated keys and unsupported fields', () => {
+  const cloned = structuredClone(manifest)
+  const field = cloned.config.find((field) => field.key === 'glassBlur' && typeof field.min === 'number')
+  assert.ok(field && typeof field.default === 'number')
+  field.default = 999
+  cloned.config.push({ ...field, max: 1 })
+  cloned.config.push({ type: 'html', key: 'bad', label: '测试', default: '<foo>', help: '示例' })
+  const errors = validateManifest(cloned)
+  assert.ok(errors.some((error) => error.includes('默认值')))
+  assert.ok(errors.some((error) => error.includes('重复')))
+  assert.ok(errors.some((error) => error.includes('范围')))
+  assert.ok(errors.some((error) => error.includes('类型无效')))
+  assert.ok(validateManifest({ ...cloned, short: '../a' }).length > errors.length)
+})
+
+test('saved values are accepted only if types, ranges and select membership match', () => {
+  assert.deepEqual(
+    selectConfig({
+      glassBlur: 37,
+      themeMode: 'invalid',
+      glassOpacity: '50',
+      showGlobe: false,
+      footerText: '文字',
+      routeHopsJson: '{"1->2":[]}',
+      deprecated: 1,
+    }),
+    { showGlobe: false, footerText: '文字', routeHopsJson: '{"1->2":[]}' },
+  )
+  assert.deepEqual(selectConfig(null), {})
+  assert.deepEqual(selectConfig({ glassBlur: 4, bgDim: 85, meshRefreshSec: 300 }), {
+    glassBlur: 4,
+    bgDim: 85,
+    meshRefreshSec: 300,
+  })
+})
+
+test('config save reads raw state, removes defaults and preserves future or unknown keys', async (t) => {
+  const calls: { path: string; init?: RequestInit }[] = []
+  t.mock.method(globalThis, 'fetch', async (path: string, init?: RequestInit) => {
+    calls.push({ path, init })
+    return init?.method === 'PUT'
+      ? new Response('{"ok":true}')
+      : new Response('{"themeMode":"light","bgDim":17,"future":4,"alertEnabled":true}')
+  })
+  await saveConfig({ themeMode: defaults.themeMode, alertEnabled: false, glassBlur: 22 })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].path, '/api/themes/hello-world/config')
+  assert.equal(calls[0].init?.method, undefined)
+  assert.equal(calls[1].init?.method, 'PUT')
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { bgDim: 17, future: 4, glassBlur: 22 })
+  assert.throws(() => applyConfigPatch({}, { glassBlur: 3 }))
+})
+
+test('loadConfig tolerates both unavailable endpoints and invalid saved values', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<html>bad gateway</html>', { status: 502 }))
+  assert.deepEqual((await loadConfig()).site, defaults)
+  t.mock.restoreAll()
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"themeMode":"system","glassBlur":-1}'))
+  assert.deepEqual((await loadConfig()).site, { ...defaults, themeMode: 'system' })
+})
+
+test('PUT errors keep the actual text in the rejected result', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
+    init.method === 'PUT' ? new Response('请先安装这个主题', { status: 400 }) : new Response('{}'),
+  )
+  await assert.rejects(saveConfig({ themeMode: 'light' }), { message: '请先安装这个主题' })
+})
+
+test('tone follows OS and UTC+8 daylight boundaries', () => {
+  assert.equal(resolveTone('system', true), 'light')
+  assert.equal(resolveTone('dark', true), 'dark')
+  assert.equal(resolveTone('beijing', false, Date.UTC(2026, 0, 1, 22, 59)), 'dark')
+  assert.equal(resolveTone('beijing', false, Date.UTC(2026, 0, 1, 23)), 'light')
+  assert.equal(resolveTone('beijing', true, Date.UTC(2026, 0, 1, 11)), 'dark')
+})

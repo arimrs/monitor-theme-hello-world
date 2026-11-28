@@ -1,0 +1,927 @@
+import { readCalibrations, saveCalibration, trafficForecast, type Calibration } from './lib/traffic'
+import { BackToTop, exportSnapshot } from './components/FleetTools'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
+import {
+  Activity,
+  ArrowUpRight,
+  CircleAlert,
+  Globe2,
+  Grid2X2,
+  Download,
+  Columns3,
+  List,
+  Monitor,
+  Moon,
+  Radio,
+  Search,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react'
+import { useMonitor } from './lib/api'
+import { accentColors } from './lib/accents'
+import { runAdminAutoSync } from './lib/autoSync'
+import {
+  cacheSiteMode,
+  defaults,
+  fields,
+  localPrefs,
+  jsonObject,
+  resolveTone,
+  saveConfig,
+  saveLocal,
+  selectConfig,
+} from './lib/config'
+import { asnFor, buildMesh, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
+import { financeTotals, nodeFinance, ratesFrom } from './lib/finance'
+import { readMeta } from './lib/geo'
+import { amount, byGroup, groups, str, UNGROUPED, type Group } from './lib/protocol'
+import { buildRouteMap } from './lib/routing'
+import type { Config, Id, Node, ThemeMode } from './lib/types'
+import { AmbientBackdrop } from './components/AmbientBackdrop'
+import { BackhaulSection } from './components/BackhaulSection'
+import { HeroTelemetryDeck } from './components/HeroTelemetryDeck'
+import { useTrafficLedger } from './lib/useTrafficLedger'
+import { parseTrafficLedger, summarizeFleetTraffic, applyCalibratedTrafficToLedger } from './lib/trafficLedger'
+import { GlobeCanvas } from './components/GlobeCanvas'
+import { NodeDetail } from './components/NodeDetail'
+import { EmptyNodes, loadPercent, memoryPercent, NodeCard, NodeTable, sortOptions } from './components/NodeList'
+import { Drawer, Glass, Modes, SectionHeading } from './components/UI'
+
+const ThemeStudioModal = lazy(() =>
+  import('./components/ThemeStudioModal').then(({ ThemeStudioModal }) => ({ default: ThemeStudioModal })),
+)
+const CompareDrawer = lazy(() =>
+  import('./components/CompareDrawer').then(({ CompareDrawer }) => ({ default: CompareDrawer })),
+)
+const TrafficCalibration = lazy(() =>
+  import('./components/TrafficCalibrateModal').then(({ TrafficCalibration }) => ({ default: TrafficCalibration })),
+)
+const emptySamples: Node['metrics'][] = []
+const sortKey = 'hello-world:sort'
+const themeModes: { value: ThemeMode; label: string; icon: typeof Moon }[] = [
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon },
+  { value: 'system', label: '自动', icon: Monitor },
+  { value: 'beijing', label: '北京时间', icon: Globe2 },
+]
+const titleFor = (group: Group) => (group === null ? '全部节点' : group === UNGROUPED ? '未分组' : group)
+const routeId = () => {
+  const match = /^\/node\/([^/]+)\/?$/.exec(location.pathname)
+  try {
+    return match ? decodeURIComponent(match[1]) : null
+  } catch {
+    return null
+  }
+}
+
+function useTone(mode: ThemeMode) {
+  const [tone, setTone] = useState(() => resolveTone(mode, matchMedia('(prefers-color-scheme: light)').matches))
+  useLayoutEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: light)')
+    const sync = () => {
+      const next = resolveTone(mode, media.matches)
+      setTone(next)
+      document.documentElement.dataset.tone = next
+    }
+    sync()
+    const timer = mode === 'beijing' ? setInterval(sync, 15_000) : undefined
+    media.addEventListener('change', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(timer)
+      media.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [mode])
+  return tone
+}
+
+function QuickDock({
+  config,
+  tone,
+  onChange,
+  onStudio,
+}: {
+  config: Config
+  tone: 'light' | 'dark'
+  onChange: (patch: Partial<Config>) => void
+  onStudio: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest('.quick-dock'))) setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  return (
+    <div className="quick-dock">
+      <div className="quick-tone" aria-label="即时切换亮暗色调">
+        {themeModes.slice(0, 3).map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            className="icon-button"
+            aria-label={label}
+            title={label}
+            aria-pressed={config.themeMode === value}
+            onClick={() => onChange({ themeMode: value })}
+          >
+            <Icon size={16} />
+          </button>
+        ))}
+      </div>
+      <button
+        className="icon-button quick-mobile"
+        title="切换亮暗色调"
+        aria-label="切换亮暗色调"
+        onClick={() => onChange({ themeMode: tone === 'dark' ? 'light' : 'dark' })}
+      >
+        {tone === 'dark' ? <Moon size={17} /> : <Sun size={17} />}
+      </button>
+      <button
+        className="icon-button quick-toggle"
+        aria-expanded={open}
+        aria-label="地球与光栅快捷设置"
+        title="地球与光栅"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Globe2 size={17} />
+      </button>
+      <button
+        className="studio-button"
+        onClick={() => {
+          setOpen(false)
+          onStudio()
+        }}
+      >
+        <SlidersHorizontal size={16} />
+        <span>主题工坊</span>
+      </button>
+      {open && (
+        <Glass className="quick-menu">
+          <div className="input-label">地球模式</div>
+          <Modes value={config.globeMode} onChange={(globeMode) => onChange({ globeMode })} />
+          <label className="setting">
+            <span className="input-label">
+              全局光栅 <b>{config.rasterOverlayIntensity}%</b>
+            </span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={config.rasterOverlayIntensity}
+              onChange={(event) => onChange({ rasterOverlayIntensity: Number(event.target.value) })}
+            />
+          </label>
+          <label className="setting">
+            <span className="input-label">
+              玻璃模糊 <b>{config.glassBlur}px</b>
+            </span>
+            <input
+              type="range"
+              min="4"
+              max="36"
+              value={config.glassBlur}
+              onChange={(event) => onChange({ glassBlur: Number(event.target.value) })}
+            />
+          </label>
+          <button
+            className="control"
+            aria-pressed={config.themeMode === 'beijing'}
+            onClick={() => onChange({ themeMode: 'beijing' })}
+          >
+            按北京时间切换
+          </button>
+        </Glass>
+      )}
+    </div>
+  )
+}
+
+function AppHeader({
+  config,
+  tone,
+  onChange,
+  onStudio,
+  onNavigate,
+  route,
+  active,
+  hasBackhaul,
+  siteName,
+}: {
+  config: Config
+  tone: 'light' | 'dark'
+  onChange: (patch: Partial<Config>) => void
+  onStudio: () => void
+  onNavigate: (hash?: string) => void
+  route: string | null
+  active: string
+  hasBackhaul: boolean
+  siteName: string
+}) {
+  const jump = (hash: string) => onNavigate(hash)
+  return (
+    <header className="app-header">
+      <div className="header-inner">
+        <a
+          className="brand"
+          href="/"
+          aria-label={siteName + ' 首页'}
+          onClick={(event) => {
+            if (!event.metaKey && !event.ctrlKey) {
+              event.preventDefault()
+              jump('#overview')
+            }
+          }}
+        >
+          <img src="/favicon.svg" alt="" width="35" height="35" />
+          <span>{siteName}</span>
+        </a>
+        <nav aria-label="主导航" className="main-nav">
+          <a
+            className={route === null && active === '#overview' ? 'current' : ''}
+            href="/#overview"
+            onClick={(event) => {
+              event.preventDefault()
+              jump('#overview')
+            }}
+          >
+            <Activity size={15} /> 总览
+          </a>
+          <a
+            className={route === null && active === '#fleet' ? 'current' : ''}
+            href="/#fleet"
+            onClick={(event) => {
+              event.preventDefault()
+              jump('#fleet')
+            }}
+          >
+            <Grid2X2 size={14} /> 节点
+          </a>
+          {hasBackhaul && (
+            <a
+              className={route === null && active === '#backhaul' ? 'current' : ''}
+              href="/#backhaul"
+              onClick={(event) => {
+                event.preventDefault()
+                jump('#backhaul')
+              }}
+            >
+              <Radio size={15} /> 回程
+            </a>
+          )}
+        </nav>
+        <QuickDock config={config} tone={tone} onChange={onChange} onStudio={onStudio} />
+      </div>
+    </header>
+  )
+}
+
+export function App() {
+  const raw = useMonitor()
+  const [preview, setPreview] = useState(readCalibrations)
+  const admin = raw.me.authed === true
+  const nodes = useMemo(
+    () =>
+      admin
+        ? raw.nodes
+        : raw.nodes.map((node) => {
+            const patch = preview[String(node.id)]
+            if (!patch) return node
+            const result = { ...node, ...patch, simulatedTraffic: true }
+            return { ...result, month_used: trafficForecast(result).used }
+          }),
+    [admin, raw.nodes, preview],
+  )
+  const monitor = { ...raw, nodes }
+  const [calibrate, setCalibrate] = useState<string>()
+  const calibrating = nodes.find((n) => String(n.id) === calibrate)
+  const [compare, setCompare] = useState(false),
+    [selected, setSelected] = useState<string[]>([])
+  const ids = selected.filter((id) => nodes.some((n) => String(n.id) === id))
+  const toggleCompare = useCallback(
+    (id: string) => {
+      setSelected((current) => {
+        const live = current.filter((id) => nodes.some((n) => String(n.id) === id))
+        return live.includes(id) ? live.filter((n) => n !== id) : live.length < 4 ? [...live, id] : live
+      })
+    },
+    [nodes],
+  )
+  const onPreview = (id: string, patch: Calibration | null) => setPreview(saveCalibration(id, patch))
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.key === '/' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !document.querySelector('dialog[open]') &&
+        !(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true]'))
+      ) {
+        const input = document.querySelector<HTMLInputElement>('input[type=search]')
+        if (input) {
+          event.preventDefault()
+          input.focus()
+          input.scrollIntoView({ block: 'center' })
+        }
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [])
+  const [siteChange, setSiteChange] = useState<Partial<Config>>({})
+  const [prefs, setPrefs] = useState(localPrefs)
+  const [draft, setDraft] = useState<Partial<Config>>({})
+  const [studio, setStudio] = useState(false)
+  const [route, setRoute] = useState(routeId)
+  const [active, setActive] = useState(location.hash || '#overview')
+  const [drawer, setDrawer] = useState<string | null>(null)
+  const [group, setGroup] = useState<Group>(null)
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState(() => {
+    try {
+      return localStorage.getItem(sortKey) || 'hub'
+    } catch {
+      return 'hub'
+    }
+  })
+  const [refresh, setRefresh] = useState(0)
+  const [syncing, setSyncing] = useState(0)
+  const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' : undefined
+  const adminSyncSignatures = useRef(new Set<string>())
+  const config = useMemo(
+    () => ({ ...(monitor.initial.site ?? monitor.initial.config), ...siteChange, ...prefs, ...draft }),
+    [monitor.initial, siteChange, prefs, draft],
+  )
+  const accounting = useTrafficLedger(
+    (!admin ? prefs.trafficLedgerJson : undefined) ??
+      siteChange.trafficLedgerJson ??
+      monitor.initial.site?.trafficLedgerJson ??
+      '{}',
+    raw.nodes,
+    monitor.loaded,
+    admin,
+  )
+  const displayLedger = useMemo(
+    () =>
+      admin
+        ? accounting.ledger
+        : Object.entries(preview).reduce(
+            (book, [id, patch]) => applyCalibratedTrafficToLedger(book, id, patch),
+            accounting.ledger,
+          ),
+    [accounting.ledger, preview, admin],
+  )
+  const tone = useTone(config.themeMode)
+  const accent = /^#[\da-f]{6}$/i.test(config.customAccentHex)
+    ? config.customAccentHex
+    : tone === 'light' && config.accentPreset === 'glacier'
+      ? '#0284c7'
+      : accentColors[config.accentPreset] || accentColors.glacier
+  const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
+  const siteMetaJson = siteChange.nodeMetaJson ?? monitor.initial.site?.nodeMetaJson
+  const syncSignature =
+    admin && monitor.loaded && nodes.length
+      ? JSON.stringify([...new Set(nodes.map((node) => String(node.id)))].sort())
+      : undefined
+  const acceptSitePatch = useCallback((patch: Partial<Config>) => {
+    setSiteChange((current) => ({ ...current, ...patch }))
+    setPrefs((current) => {
+      const keys = Object.keys(patch) as (keyof Config)[]
+      if (!keys.some((key) => Object.hasOwn(current, key))) return current
+      const next = { ...current }
+      for (const key of keys) delete next[key]
+      try {
+        saveLocal(next)
+      } catch {
+        /* The Hub settings have already been saved. */
+      }
+      return next
+    })
+  }, [])
+  useEffect(() => {
+    if (!syncSignature || siteMetaJson === undefined || adminSyncSignatures.current.has(syncSignature)) return
+    adminSyncSignatures.current.add(syncSignature)
+    setSyncing((count) => count + 1)
+    void runAdminAutoSync(readMeta(siteMetaJson), 443)
+      .then((result) => {
+        if (result.configPatch) acceptSitePatch(result.configPatch)
+        if (result.meshCreated > 0 || result.meshApplied > 0) setRefresh((value) => value + 1)
+      })
+      .catch(() => {
+        /* Background sync leaves the dashboard usable if the Hub is unavailable. */
+      })
+      .finally(() => setSyncing((count) => count - 1))
+  }, [syncSignature, siteMetaJson, acceptSitePatch])
+  const rates = useMemo(() => ratesFrom(config.exchangeRatesJson), [config.exchangeRatesJson])
+  const { probes, error: meshError } = useMeshData(monitor.nodes, config.meshRefreshSec, refresh)
+  const links = useMemo(
+    () => buildMesh(monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson),
+    [monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson],
+  )
+  const routes = useMemo(
+    () => buildRouteMap(links, meta, config.routeHopsJson),
+    [links, meta, config.routeHopsJson],
+  )
+  const filters = groups([
+    ...monitor.nodes,
+    ...Object.values(displayLedger.nodes).filter((entry) => entry.retired),
+  ])
+  const groupSelection = filters.includes(group) ? group : null
+  const groupName = titleFor(groupSelection)
+  const grouped = useMemo(() => byGroup(nodes, groupSelection), [nodes, groupSelection])
+  // An empty snapshot cannot distinguish an outage from deletion of the last node.
+  // Keep the last observed counters visible until a nonempty snapshot reconciles membership.
+  const scopedTrafficNodes = nodes.length
+    ? grouped
+    : byGroup(
+        Object.entries(displayLedger.nodes)
+          .filter(([, entry]) => !entry.retired)
+          .map(([id, entry]) => ({
+            id,
+            name: entry.name,
+            group: entry.group,
+            online: false,
+            metrics: null,
+          })),
+        groupSelection,
+      )
+  const ledger = useMemo(
+    () =>
+      new Map(
+        nodes.map((node) => [
+          String(node.id),
+          nodeFinance(node, meta[String(node.id)], rates, config.baseCurrency),
+        ]),
+      ),
+    [nodes, meta, rates, config.baseCurrency],
+  )
+  const fleetData = { nodes, meta, ledger, probes, links, mapping: jsonObject(config.meshProbeMappingJson) }
+  const visible = grouped.filter((node) => {
+    const item = meta[String(node.id)]
+    const peer = asnFor(node, item)
+    const text = [
+      node.name,
+      str(node.group),
+      str(node.country),
+      str(node.os),
+      str(node.public_remark),
+      peer.asn,
+      peer.org,
+      item?.city,
+    ]
+      .filter(Boolean)
+      .join(' ')
+    return text.toLowerCase().includes(query.trim().toLowerCase())
+  })
+  const sortValue = (node: Node): number | null => {
+    switch (sort) {
+      case 'cpu':
+        return loadPercent(node)
+      case 'memory':
+        return memoryPercent(node)
+      case 'speed':
+        return node.metrics ? amount(node.metrics.net_rx) + amount(node.metrics.net_tx) : null
+      case 'value':
+        return ledger.get(String(node.id))?.baseRemaining ?? null
+      case 'expiry':
+        return ledger.get(String(node.id))?.days ?? null
+      case 'latency':
+        return meanLatency(probes.get(String(node.id)))
+      default:
+        return null
+    }
+  }
+  if (sort !== 'hub') {
+    const ascending = sort === 'expiry' || sort === 'latency'
+    visible.sort((a, b) => {
+      const x = sortValue(a),
+        y = sortValue(b)
+      if (x === null || y === null) return Number(x === null) - Number(y === null)
+      return ascending ? x - y : y - x
+    })
+  }
+
+  useEffect(() => {
+    const pop = () => {
+      setRoute(routeId())
+      setDrawer(null)
+      setActive(location.hash || '#overview')
+    }
+    window.addEventListener('popstate', pop)
+    window.addEventListener('hashchange', pop)
+    return () => {
+      window.removeEventListener('popstate', pop)
+      window.removeEventListener('hashchange', pop)
+    }
+  }, [])
+  useEffect(() => {
+    const node = route !== null ? monitor.nodes.find((node) => String(node.id) === route) : undefined
+    const site = str(monitor.me.site_name)
+    document.title = [node?.name, site, 'Hello World'].filter(Boolean).join(' · ')
+  }, [route, monitor.me.site_name, monitor.nodes])
+
+  function navigate(id: string | null, hash = '') {
+    const path = id !== null ? '/node/' + encodeURIComponent(id) : '/' + hash
+    if (location.pathname + location.hash !== path) history.pushState({}, '', path)
+    setDrawer(null)
+    setRoute(id)
+    setActive(hash || '#overview')
+    requestAnimationFrame(() => {
+      const target = hash && hash !== '#overview' ? document.getElementById(hash.slice(1)) : null
+      if (target)
+        target.scrollIntoView({
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          block: 'start',
+        })
+      else window.scrollTo(0, 0)
+    })
+  }
+  const quickChange = useCallback((patch: Partial<Config>) => {
+    setPrefs((current) => {
+      const next = { ...current, ...selectConfig(patch) }
+      try {
+        saveLocal(next)
+      } catch {
+        /* Still apply the preference for this session. */
+      }
+      return next
+    })
+  }, [])
+  const changeDraft = (patch: Partial<Config>) => setDraft((current) => ({ ...current, ...patch }))
+  const closeStudio = () => {
+    setStudio(false)
+    setDraft({})
+  }
+  const save = async () => {
+    if (draft.customAccentHex && !/^#[\da-f]{6}$/i.test(draft.customAccentHex))
+      throw new Error('强调色请填写 # 开头的六位十六进制值')
+    for (const key of [
+      'nodeMetaJson',
+      'meshProbeMappingJson',
+      'exchangeRatesJson',
+      'routeHopsJson',
+      'trafficLedgerJson',
+    ] as const) {
+      if (draft[key] === undefined) continue
+      try {
+        const value = JSON.parse(draft[key])
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
+      } catch {
+        throw new Error(`${fields.find((field) => field.key === key)?.label}需要是有效的 JSON 对象`)
+      }
+    }
+    const patch = {
+      ...draft,
+      ...(draft.nodeMetaJson === undefined
+        ? {}
+        : { nodeMetaJson: JSON.stringify(readMeta(draft.nodeMetaJson), null, 2) }),
+    }
+    if (patch.trafficLedgerJson !== undefined) {
+      const edited = parseTrafficLedger(patch.trafficLedgerJson)
+      const latest = {
+        ...accounting.ledger,
+        baselineRx: edited.baselineRx,
+        baselineTx: edited.baselineTx,
+        nodes: Object.fromEntries(
+          Object.entries(accounting.ledger.nodes).filter(([id, e]) => !e.retired || !!edited.nodes[id]),
+        ),
+      }
+      patch.trafficLedgerJson = JSON.stringify(latest)
+    }
+    if (admin) {
+      await saveConfig(patch)
+      if (patch.themeMode !== undefined) cacheSiteMode({ themeMode: patch.themeMode })
+      acceptSitePatch(patch)
+    } else {
+      const next = { ...prefs, ...patch }
+      saveLocal(next)
+      setPrefs(next)
+    }
+    if (patch.trafficLedgerJson !== undefined) accounting.commit(parseTrafficLedger(patch.trafficLedgerJson))
+    setDraft({})
+  }
+
+  const saveHops = async (routeHopsJson: string) => {
+    if (admin) acceptSitePatch(await saveConfig({ routeHopsJson }))
+    else quickChange({ routeHopsJson })
+  }
+  const activeNode = monitor.nodes.find((node) => String(node.id) === route)
+  const drawerNode = monitor.nodes.find((node) => String(node.id) === drawer)
+  const detailProps = (node: Node) => ({
+    node,
+    nodes: monitor.nodes,
+    meta,
+    finance: ledger.get(String(node.id))!,
+    config,
+    probes,
+    links,
+    routes,
+    tone,
+    onCalibrate: () => setCalibrate(String(node.id)),
+    onSaveHops: saveHops,
+    historyDays: monitor.me.history_days,
+    refresh,
+  })
+  const openNode = useCallback((id: Id) => setDrawer(String(id)), [])
+  const openNodeRecord = useCallback((node: Node) => openNode(node.id), [openNode])
+  const style = {
+    '--accent': accent,
+    '--glass-blur': `${config.glassBlur}px`,
+    '--glass-opacity': `${config.glassOpacity}%`,
+    '--glass-sat': `${config.glassSaturation}%`,
+    '--bg-blur': `${config.bgBlur}px`,
+    '--bg-dim': config.bgDim / 100,
+    '--raster': config.rasterOverlayIntensity / 100,
+  } as CSSProperties
+  const siteName = str(monitor.me.site_name).trim() || 'Hello World'
+
+  return (
+    <div
+      className="app"
+      style={style}
+      data-glass={config.liquidGlassEnabled ? 'on' : 'off'}
+      data-refraction={config.liquidRefraction && config.liquidGlassEnabled ? 'on' : 'off'}
+    >
+      <AmbientBackdrop config={config} />
+      <AppHeader
+        config={config}
+        tone={tone}
+        onChange={quickChange}
+        onStudio={() => setStudio(true)}
+        onNavigate={(hash) => navigate(null, hash)}
+        route={route}
+        active={active}
+        siteName={siteName}
+        hasBackhaul={config.showBackhaulSection}
+      />
+      <main className="page" id="overview">
+        {monitor.error && (
+          <Glass className="notice error-notice" role="alert">
+            <CircleAlert size={18} />
+            <div>{monitor.error}</div>
+          </Glass>
+        )}
+        {route !== null ? (
+          activeNode ? (
+            <NodeDetail key={route} {...detailProps(activeNode)} onBack={() => navigate(null)} />
+          ) : (
+            <Glass className="empty-state">
+              <Globe2 size={25} />
+              <strong>{monitor.loaded ? '找不到此节点' : '正在加载节点'}</strong>
+              <button className="control" onClick={() => navigate(null)}>
+                返回总览
+              </button>
+            </Glass>
+          )
+        ) : (
+          <>
+            {config.alertEnabled && (config.alertTitle || config.alertContent) && (
+              <Glass className="notice">
+                <Radio size={19} />
+                <div>
+                  <strong>{config.alertTitle}</strong>
+                  <p>{config.alertContent}</p>
+                </div>
+              </Glass>
+            )}
+            <section className={'hero-split' + (config.showGlobe ? '' : ' deck-only')}>
+              <HeroTelemetryDeck
+                nodes={grouped}
+                traffic={summarizeFleetTraffic(displayLedger, scopedTrafficNodes, groupSelection)}
+                stats={meshStats(buildMeshPairs(links), nodes.length)}
+                finance={financeTotals(grouped, meta, rates, config.baseCurrency)}
+                base={config.baseCurrency}
+                showFinance={config.showFinanceBar}
+                flat={config.globeMode === 'raster-flat'}
+                siteName={siteName}
+                group={groupSelection === null ? undefined : groupName}
+                connection={monitor.connection}
+                loaded={monitor.loaded}
+              />
+              {config.showGlobe && (
+                <GlobeCanvas
+                  nodes={monitor.nodes}
+                  meta={meta}
+                  config={config}
+                  links={links}
+                  routes={routes}
+                  tone={tone}
+                  accent={accent}
+                  siteName={siteName}
+                  connection={monitor.connection}
+                  ready={
+                    monitor.loaded && monitor.nodes.every((node) => !node.online || probes.has(String(node.id)))
+                  }
+                  error={meshError || monitor.error}
+                  syncState={syncState}
+                  onChange={quickChange}
+                  onNode={openNode}
+                />
+              )}
+            </section>
+            <section className="dashboard-section fleet" aria-labelledby="fleet">
+              <SectionHeading
+                id="fleet"
+                count={visible.length}
+                title="节点"
+                aside={
+                  <div className="fleet-controls">
+                    <button className="control" onClick={() => setCompare(true)}>
+                      <Columns3 size={15} />
+                      对比{ids.length ? ' · ' + ids.length : ''}
+                    </button>
+                    <button
+                      className="control"
+                      title="导出 JSON 快照"
+                      aria-label="导出 JSON 快照"
+                      onClick={() => exportSnapshot(fleetData)}
+                    >
+                      <Download size={15} />
+                    </button>
+                    <label className="search">
+                      <Search size={16} />
+                      <input
+                        type="search"
+                        aria-label="搜索节点"
+                        value={query}
+                        placeholder="搜索节点…"
+                        onChange={(event) => setQuery(event.target.value)}
+                      />
+                    </label>
+                    <select
+                      className="control"
+                      aria-label="节点排序"
+                      value={sortOptions.some(([value]) => value === sort) ? sort : 'hub'}
+                      onChange={(event) => {
+                        setSort(event.target.value)
+                        try {
+                          localStorage.setItem(sortKey, event.target.value)
+                        } catch {
+                          /* Optional preference. */
+                        }
+                      }}
+                    >
+                      {sortOptions.map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="segmented view-toggle" aria-label="节点视图">
+                      <button
+                        title="卡片视图"
+                        aria-label="卡片视图"
+                        aria-pressed={config.defaultViewMode === 'card'}
+                        onClick={() => quickChange({ defaultViewMode: 'card' })}
+                      >
+                        <Grid2X2 size={16} />
+                      </button>
+                      <button
+                        title="表格视图"
+                        aria-label="表格视图"
+                        aria-pressed={config.defaultViewMode === 'table'}
+                        onClick={() => quickChange({ defaultViewMode: 'table' })}
+                      >
+                        <List size={17} />
+                      </button>
+                    </div>
+                  </div>
+                }
+              />
+              {filters.length > 0 && (
+                <div className="section-tabs group-tabs scroll-x" aria-label="节点分组">
+                  {filters.map((group) => (
+                    <button
+                      key={group === null ? 'all' : group === UNGROUPED ? 'none' : `group:${group}`}
+                      aria-pressed={groupSelection === group}
+                      onClick={() => setGroup(group)}
+                    >
+                      {titleFor(group)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!visible.length ? (
+                <EmptyNodes loaded={monitor.loaded} filtered={Boolean(query || groupSelection !== null)} />
+              ) : config.defaultViewMode === 'table' ? (
+                <NodeTable nodes={visible} meta={meta} finance={ledger} probes={probes} onOpen={openNodeRecord} />
+              ) : (
+                <div className="node-grid" data-density={config.cardDensity}>
+                  {visible.map((node) => {
+                    const id = String(node.id)
+                    return (
+                      <NodeCard
+                        key={id}
+                        node={node}
+                        meta={meta[id]}
+                        samples={monitor.samples.get(id) ?? emptySamples}
+                        compared={ids.includes(id)}
+                        compareDisabled={ids.length >= 4}
+                        toggleCompare={toggleCompare}
+                        data={ledger.get(id)!}
+                        probes={probes.get(id)}
+                        onOpen={openNode}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+            {config.showBackhaulSection && (
+              <BackhaulSection
+                nodes={grouped}
+                peers={monitor.nodes}
+                meta={meta}
+                probes={probes}
+                mappingText={config.meshProbeMappingJson}
+                days={monitor.me.history_days}
+                tone={tone}
+                refresh={refresh}
+                onNode={openNodeRecord}
+              />
+            )}
+          </>
+        )}
+      </main>
+      <footer className="app-footer">
+        <span>
+          <img src="/favicon.svg" alt="" /> Hello World
+        </span>
+        {config.footerText && <p>{config.footerText}</p>}
+        <a href="/admin">
+          管理面板 <ArrowUpRight size={14} />
+        </a>
+      </footer>
+      {drawerNode && (
+        <Drawer title="节点详情" close={() => setDrawer(null)} className="node-drawer">
+          <div className="drawer-content">
+            <NodeDetail
+              key={drawerNode.id}
+              {...detailProps(drawerNode)}
+              quick
+              onPage={() => navigate(String(drawerNode.id))}
+            />
+          </div>
+        </Drawer>
+      )}
+      <Suspense fallback={null}>
+        {studio && (
+          <ThemeStudioModal
+            config={{ ...config, trafficLedgerJson: draft.trafficLedgerJson ?? JSON.stringify(accounting.ledger) }}
+            nodes={monitor.nodes}
+            admin={monitor.me.authed === true}
+            close={closeStudio}
+            patch={changeDraft}
+            save={save}
+            reset={() => setDraft({ ...defaults })}
+            onCalibrate={setCalibrate}
+            refreshMesh={() => setRefresh((value) => value + 1)}
+          />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {compare && (
+          <CompareDrawer data={fleetData} ids={ids} toggle={toggleCompare} close={() => setCompare(false)} />
+        )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {calibrating && (
+          <Drawer title="流量校准" close={() => setCalibrate(undefined)}>
+            <div className="drawer-content">
+              <TrafficCalibration
+                key={calibrating.id}
+                node={calibrating}
+                admin={admin}
+                onCalibrated={accounting.calibrate}
+                onPreview={onPreview}
+                refreshNodes={monitor.refreshNodes}
+              />
+            </div>
+          </Drawer>
+        )}
+      </Suspense>
+      <BackToTop />
+    </div>
+  )
+}

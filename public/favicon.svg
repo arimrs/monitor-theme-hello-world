@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#30224c"/><stop offset="1" stop-color="#171a34"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f6caff"/><stop offset=".52" stop-color="#ac87ff"/><stop offset="1" stop-color="#74dff2"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)" stroke="#9d7ae8" stroke-opacity=".7" stroke-width="2"/>
+  <path d="M32 11 51 22v20L32 53 13 42V22z" fill="#a382ff" fill-opacity=".12" stroke="url(#prism)" stroke-width="2.4"/>
+  <path d="M13 22l19 11 19-11M32 11v22m0 0v20M13 42l19-9 19 9" fill="none" stroke="url(#prism)" stroke-width="1.65" stroke-linejoin="round" opacity=".9"/>
+  <path d="M32 17l12 8-12 7-12-7z" fill="#e9c8ff" fill-opacity=".57"/>
+  <circle cx="32" cy="33" r="3.5" fill="#f8e6ff"/>
+</svg>

@@ -1,0 +1,443 @@
+{
+  "name": "Hello World · 液态光栅地球",
+  "short": "hello-world",
+  "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
+  "version": "1.0.0",
+  "author": "Sakurado",
+  "url": "https://github.com/arimrs/monitor-theme-hello-world",
+  "config": [
+    {
+      "type": "title",
+      "label": "01 · 外观与亮暗色调"
+    },
+    {
+      "key": "themeMode",
+      "type": "select",
+      "default": "dark",
+      "label": "亮暗色调",
+      "help": "北京时间每日 07:00 至 19:00 为浅色。",
+      "options": [
+        {
+          "value": "system",
+          "label": "跟随系统"
+        },
+        {
+          "value": "beijing",
+          "label": "北京时间"
+        },
+        {
+          "value": "light",
+          "label": "浅色"
+        },
+        {
+          "value": "dark",
+          "label": "深色"
+        }
+      ]
+    },
+    {
+      "key": "accentPreset",
+      "type": "select",
+      "default": "glacier",
+      "label": "强调色",
+      "help": "选用一款预设主题色。",
+      "options": [
+        {
+          "value": "cyan",
+          "label": "冰青"
+        },
+        {
+          "value": "sakura",
+          "label": "樱粉"
+        },
+        {
+          "value": "violet",
+          "label": "棱镜紫"
+        },
+        {
+          "value": "emerald",
+          "label": "翡翠"
+        },
+        {
+          "value": "amber",
+          "label": "琥珀"
+        },
+        {
+          "value": "glacier",
+          "label": "冰川蓝"
+        }
+      ]
+    },
+    {
+      "key": "customAccentHex",
+      "type": "string",
+      "default": "",
+      "label": "自定义强调色",
+      "help": "填入六位十六进制颜色，例如 #A892FF。"
+    },
+    {
+      "key": "defaultViewMode",
+      "type": "select",
+      "default": "card",
+      "label": "默认视图",
+      "help": "控制节点列表的初始布局。",
+      "options": [
+        {
+          "value": "card",
+          "label": "卡片"
+        },
+        {
+          "value": "table",
+          "label": "表格"
+        }
+      ]
+    },
+    {
+      "key": "cardDensity",
+      "type": "select",
+      "default": "comfortable",
+      "label": "卡片密度",
+      "help": "控制节点卡片内容间距。",
+      "options": [
+        {
+          "value": "compact",
+          "label": "紧凑"
+        },
+        {
+          "value": "comfortable",
+          "label": "舒适"
+        }
+      ]
+    },
+    {
+      "type": "title",
+      "label": "02 · 液态玻璃与光栅特效"
+    },
+    {
+      "key": "liquidGlassEnabled",
+      "type": "boolean",
+      "default": true,
+      "label": "液态玻璃",
+      "help": "启用磨砂玻璃、边缘折射与高光。"
+    },
+    {
+      "key": "glassBlur",
+      "type": "number",
+      "default": 20,
+      "label": "玻璃模糊",
+      "help": "模糊半径，单位 px。",
+      "min": 4,
+      "max": 36
+    },
+    {
+      "key": "glassOpacity",
+      "type": "number",
+      "default": 58,
+      "label": "玻璃不透明度",
+      "help": "面板着色的不透明度。",
+      "min": 12,
+      "max": 88
+    },
+    {
+      "key": "glassSaturation",
+      "type": "number",
+      "default": 155,
+      "label": "玻璃饱和度",
+      "help": "面板背后颜色的饱和度。",
+      "min": 100,
+      "max": 220
+    },
+    {
+      "key": "liquidRefraction",
+      "type": "boolean",
+      "default": true,
+      "label": "液态折射",
+      "help": "在标题与主要胶囊背后渲染液态折射。"
+    },
+    {
+      "key": "rasterOverlayIntensity",
+      "type": "number",
+      "default": 20,
+      "label": "全局光栅",
+      "help": "控制扫描线和微型网点的显示强度。",
+      "min": 0,
+      "max": 100
+    },
+    {
+      "key": "bgType",
+      "type": "select",
+      "default": "aurora",
+      "label": "背景类型",
+      "help": "选择动态极光、远程图像或视频。",
+      "options": [
+        {
+          "value": "aurora",
+          "label": "动态极光"
+        },
+        {
+          "value": "image",
+          "label": "自定义图像"
+        },
+        {
+          "value": "video",
+          "label": "自定义视频"
+        }
+      ]
+    },
+    {
+      "key": "auroraPreset",
+      "type": "select",
+      "default": "obsidian",
+      "label": "极光预设",
+      "help": "选择动态极光的色彩。",
+      "options": [
+        {
+          "value": "prism",
+          "label": "棱镜"
+        },
+        {
+          "value": "sakura",
+          "label": "樱花"
+        },
+        {
+          "value": "obsidian",
+          "label": "曜石"
+        },
+        {
+          "value": "emerald",
+          "label": "翡翠"
+        },
+        {
+          "value": "sunset",
+          "label": "余晖"
+        }
+      ]
+    },
+    {
+      "key": "bgImageUrl",
+      "type": "string",
+      "default": "",
+      "label": "图像 URL",
+      "help": "支持 HTTP(S) 或站点内相对路径。"
+    },
+    {
+      "key": "bgVideoUrl",
+      "type": "string",
+      "default": "",
+      "label": "视频 URL",
+      "help": "支持 HTTP(S) MP4 或 WebM，静音循环播放。"
+    },
+    {
+      "key": "bgBlur",
+      "type": "number",
+      "default": 0,
+      "label": "背景模糊",
+      "help": "背景模糊半径，单位 px。",
+      "min": 0,
+      "max": 40
+    },
+    {
+      "key": "bgDim",
+      "type": "number",
+      "default": 14,
+      "label": "背景遮罩",
+      "help": "增加深色或浅色遮罩的强度。",
+      "min": 0,
+      "max": 85
+    },
+    {
+      "type": "title",
+      "label": "03 · 地球与互联拓扑"
+    },
+    {
+      "key": "showGlobe",
+      "type": "boolean",
+      "default": true,
+      "label": "显示地球",
+      "help": "在首页显示可交互的互联拓扑。"
+    },
+    {
+      "key": "globeMode",
+      "type": "select",
+      "default": "liquid-globe",
+      "label": "地球模式",
+      "help": "选择三维地球样式或平面投影。",
+      "options": [
+        {
+          "value": "raster-globe",
+          "label": "3D 光栅地球"
+        },
+        {
+          "value": "liquid-globe",
+          "label": "3D 液态地球"
+        },
+        {
+          "value": "nebula-globe",
+          "label": "3D 大气地球"
+        },
+        {
+          "value": "raster-flat",
+          "label": "2D 互联地图"
+        }
+      ]
+    },
+    {
+      "key": "globeAutoRotate",
+      "type": "boolean",
+      "default": false,
+      "label": "自动旋转",
+      "help": "闲置时缓慢旋转地球。"
+    },
+    {
+      "key": "showMeshArcs",
+      "type": "boolean",
+      "default": true,
+      "label": "显示链路",
+      "help": "绘制来自 Hub 探针记录的延迟链路。"
+    },
+    {
+      "key": "showAsnLabels",
+      "type": "boolean",
+      "default": true,
+      "label": "显示 ASN",
+      "help": "在选中链路的提示中显示自治系统编号。"
+    },
+    {
+      "key": "meshRefreshSec",
+      "type": "number",
+      "default": 60,
+      "label": "探针刷新间隔",
+      "help": "两次批量刷新之间的秒数。",
+      "min": 30,
+      "max": 300
+    },
+    {
+      "key": "meshProbeMappingJson",
+      "type": "text",
+      "default": "{}",
+      "label": "探针映射",
+      "help": "JSON 对象，键为探针名或任务 ID，值为节点 ID。"
+    },
+    {
+      "key": "routeHopsJson",
+      "type": "text",
+      "default": "{}",
+      "label": "自定义路由跳点",
+      "help": "JSON 对象，键为 源ID->目标ID，值为城市跳点数组（优先用于 2D 绕路地图与详情页）。"
+    },
+    {
+      "key": "cityRulesText",
+      "type": "text",
+      "default": "",
+      "label": "城市规则",
+      "help": "每行填写 关键词|城市|纬度|经度，优先使用自定义规则。"
+    },
+    {
+      "type": "title",
+      "label": "04 · 节点元数据、ASN与续费价值"
+    },
+    {
+      "key": "showFinanceBar",
+      "type": "boolean",
+      "default": true,
+      "label": "显示舰队资产",
+      "help": "总览中显示剩余价值、月均费用和临期节点。"
+    },
+    {
+      "key": "baseCurrency",
+      "type": "select",
+      "default": "CNY",
+      "label": "汇总基准货币",
+      "help": "舰队价值使用此币种汇总，每个节点同时显示折合人民币。",
+      "options": [
+        {
+          "value": "CNY",
+          "label": "CNY"
+        },
+        {
+          "value": "USD",
+          "label": "USD"
+        },
+        {
+          "value": "EUR",
+          "label": "EUR"
+        },
+        {
+          "value": "HKD",
+          "label": "HKD"
+        },
+        {
+          "value": "JPY",
+          "label": "JPY"
+        }
+      ]
+    },
+    {
+      "key": "exchangeRatesJson",
+      "type": "text",
+      "default": "{\"USD\":7.25,\"EUR\":7.85,\"GBP\":9.20,\"HKD\":0.93,\"JPY\":0.048,\"CNY\":1}",
+      "label": "汇率配置",
+      "help": "JSON 对象，每单位外币对应的人民币数量。"
+    },
+    {
+      "key": "trafficLedgerJson",
+      "type": "text",
+      "default": "{}",
+      "label": "流量累计账本",
+      "help": "持久化各节点历史与已删除节点的流量记录，避免删机导致总流量减少。"
+    },
+    {
+      "key": "nodeMetaJson",
+      "type": "text",
+      "default": "{}",
+      "label": "公开节点元数据",
+      "help": "按节点 ID 保存 ASN、机房、坐标、日期、价格、币种、周期及三网标签。"
+    },
+    {
+      "type": "title",
+      "label": "05 · 回程监控与公告"
+    },
+    {
+      "key": "showBackhaulSection",
+      "type": "boolean",
+      "default": true,
+      "label": "显示三网回程",
+      "help": "在节点列表下展示运营商探针和历史图表。"
+    },
+    {
+      "key": "showMeshMatrix",
+      "type": "boolean",
+      "default": true,
+      "label": "显示互联矩阵",
+      "help": "在地球内启用 VPS 时延与 ASN 矩阵视图。"
+    },
+    {
+      "key": "alertEnabled",
+      "type": "boolean",
+      "default": false,
+      "label": "启用公告",
+      "help": "在拓扑上方显示一则站点公告。"
+    },
+    {
+      "key": "alertTitle",
+      "type": "string",
+      "default": "",
+      "label": "公告标题",
+      "help": "公开显示的纯文本标题。"
+    },
+    {
+      "key": "alertContent",
+      "type": "text",
+      "default": "",
+      "label": "公告正文",
+      "help": "公开显示的纯文本说明。"
+    },
+    {
+      "key": "footerText",
+      "type": "string",
+      "default": "",
+      "label": "页脚文字",
+      "help": "在站点页脚显示的额外纯文本。"
+    }
+  ]
+}
