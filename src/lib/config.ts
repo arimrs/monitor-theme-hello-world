@@ -2,6 +2,7 @@ import manifest from '../../theme.json'
 import { fits, record, type Field } from './schema.mjs'
 import { api, requestJson, withTimeout } from './http'
 import { withHubLock } from './locks'
+import { safeLookingGlassUrl } from './lookingGlass'
 import type { Config, Scalar } from './types'
 
 export { fits }
@@ -93,6 +94,20 @@ export function jsonObject(value: string) {
     return record(JSON.parse(value))
   } catch {
     return {}
+  }
+}
+
+export function validateLookingGlassConfig(value: Config['lookingGlassJson']) {
+  let urls: unknown
+  try {
+    urls = JSON.parse(value)
+  } catch {
+    // The check below also covers malformed JSON.
+  }
+  if (!urls || typeof urls !== 'object' || Array.isArray(urls))
+    throw new Error('Looking Glass 设置需要是有效的 JSON 对象')
+  for (const [id, url] of Object.entries(urls)) {
+    if (!id.trim() || !safeLookingGlassUrl(url)) throw new Error(`节点 ${id} 需要有效的 HTTP(S) 地址`)
   }
 }
 

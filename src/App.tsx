@@ -22,6 +22,7 @@ import {
   List,
   Monitor,
   Moon,
+  Radar,
   Radio,
   Search,
   SlidersHorizontal,
@@ -40,7 +41,10 @@ import {
   saveConfig,
   saveLocal,
   selectConfig,
+  validateLookingGlassConfig,
 } from './lib/config'
+import { parseCardLatencyRules } from './lib/cardLatency'
+import { lookingGlassPath, readPageRoute } from './lib/lookingGlass'
 import { asnFor, buildMesh, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
 import { financeTotals, nodeFinance, ratesFrom } from './lib/finance'
 import { readMeta } from './lib/geo'
@@ -66,7 +70,9 @@ const CompareDrawer = lazy(() =>
 const TrafficCalibration = lazy(() =>
   import('./components/TrafficCalibrateModal').then(({ TrafficCalibration }) => ({ default: TrafficCalibration })),
 )
-const emptySamples: Node['metrics'][] = []
+const LookingGlass = lazy(() =>
+  import('./components/LookingGlass').then(({ LookingGlass }) => ({ default: LookingGlass })),
+)
 const sortKey = 'hello-world:sort'
 const themeModes: { value: ThemeMode; label: string; icon: typeof Moon }[] = [
   { value: 'light', label: '浅色', icon: Sun },
@@ -75,14 +81,7 @@ const themeModes: { value: ThemeMode; label: string; icon: typeof Moon }[] = [
   { value: 'beijing', label: '北京时间', icon: Globe2 },
 ]
 const titleFor = (group: Group) => (group === null ? '全部节点' : group === UNGROUPED ? '未分组' : group)
-const routeId = () => {
-  const match = /^\/node\/([^/]+)\/?$/.exec(location.pathname)
-  try {
-    return match ? decodeURIComponent(match[1]) : null
-  } catch {
-    return null
-  }
-}
+const currentRoute = () => readPageRoute(location.pathname, location.search)
 
 function useTone(mode: ThemeMode) {
   const [tone, setTone] = useState(() => resolveTone(mode, matchMedia('(prefers-color-scheme: light)').matches))
@@ -223,7 +222,8 @@ function AppHeader({
   onChange,
   onStudio,
   onNavigate,
-  route,
+  onLookingGlass,
+  page,
   active,
   hasBackhaul,
   siteName,
@@ -233,7 +233,8 @@ function AppHeader({
   onChange: (patch: Partial<Config>) => void
   onStudio: () => void
   onNavigate: (hash?: string) => void
-  route: string | null
+  onLookingGlass: () => void
+  page: ReturnType<typeof readPageRoute>['page']
   active: string
   hasBackhaul: boolean
   siteName: string
@@ -258,7 +259,7 @@ function AppHeader({
         </a>
         <nav aria-label="主导航" className="main-nav">
           <a
-            className={route === null && active === '#overview' ? 'current' : ''}
+            className={page === 'fleet' && active === '#overview' ? 'current' : ''}
             href="/#overview"
             onClick={(event) => {
               event.preventDefault()
@@ -268,7 +269,7 @@ function AppHeader({
             <Activity size={15} /> 总览
           </a>
           <a
-            className={route === null && active === '#fleet' ? 'current' : ''}
+            className={page === 'fleet' && active === '#fleet' ? 'current' : ''}
             href="/#fleet"
             onClick={(event) => {
               event.preventDefault()
@@ -279,7 +280,7 @@ function AppHeader({
           </a>
           {hasBackhaul && (
             <a
-              className={route === null && active === '#backhaul' ? 'current' : ''}
+              className={page === 'fleet' && active === '#backhaul' ? 'current' : ''}
               href="/#backhaul"
               onClick={(event) => {
                 event.preventDefault()
@@ -289,6 +290,18 @@ function AppHeader({
               <Radio size={15} /> 回程
             </a>
           )}
+          <a
+            className={page === 'lg' ? 'current' : ''}
+            aria-current={page === 'lg' ? 'page' : undefined}
+            href={lookingGlassPath()}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              onLookingGlass()
+            }}
+          >
+            <Radar size={15} /> Looking Glass
+          </a>
         </nav>
         <QuickDock config={config} tone={tone} onChange={onChange} onStudio={onStudio} />
       </div>
@@ -353,7 +366,7 @@ export function App() {
   const [prefs, setPrefs] = useState(localPrefs)
   const [draft, setDraft] = useState<Partial<Config>>({})
   const [studio, setStudio] = useState(false)
-  const [route, setRoute] = useState(routeId)
+  const [route, setRoute] = useState(currentRoute)
   const [active, setActive] = useState(location.hash || '#overview')
   const [drawer, setDrawer] = useState<string | null>(null)
   const [group, setGroup] = useState<Group>(null)
@@ -476,7 +489,10 @@ export function App() {
       ),
     [nodes, meta, rates, config.baseCurrency],
   )
-  const fleetData = { nodes, meta, ledger, probes, links, mapping: jsonObject(config.meshProbeMappingJson) }
+  const mapping = useMemo(() => jsonObject(config.meshProbeMappingJson), [config.meshProbeMappingJson])
+  const cardRules = useMemo(() => parseCardLatencyRules(config.cardLatencyRulesText), [config.cardLatencyRulesText])
+  const lgUrls = useMemo(() => jsonObject(config.lookingGlassJson), [config.lookingGlassJson])
+  const fleetData = { nodes, meta, ledger, probes, links, mapping }
   const visible = grouped.filter((node) => {
     const item = meta[String(node.id)]
     const peer = asnFor(node, item)
@@ -524,7 +540,7 @@ export function App() {
 
   useEffect(() => {
     const pop = () => {
-      setRoute(routeId())
+      setRoute(currentRoute())
       setDrawer(null)
       setActive(location.hash || '#overview')
     }
@@ -536,16 +552,15 @@ export function App() {
     }
   }, [])
   useEffect(() => {
-    const node = route !== null ? monitor.nodes.find((node) => String(node.id) === route) : undefined
+    const node = route.id !== null ? monitor.nodes.find((node) => String(node.id) === route.id) : undefined
     const site = str(monitor.me.site_name)
-    document.title = [node?.name, site, 'Hello World'].filter(Boolean).join(' · ')
+    document.title = [route.page === 'lg' ? 'Looking Glass' : '', node?.name, site, 'Hello World'].filter(Boolean).join(' · ')
   }, [route, monitor.me.site_name, monitor.nodes])
 
-  function navigate(id: string | null, hash = '') {
-    const path = id !== null ? '/node/' + encodeURIComponent(id) : '/' + hash
-    if (location.pathname + location.hash !== path) history.pushState({}, '', path)
+  const goTo = useCallback((path: string, hash = '') => {
+    if (location.pathname + location.search + location.hash !== path) history.pushState({}, '', path)
     setDrawer(null)
-    setRoute(id)
+    setRoute(currentRoute())
     setActive(hash || '#overview')
     requestAnimationFrame(() => {
       const target = hash && hash !== '#overview' ? document.getElementById(hash.slice(1)) : null
@@ -556,7 +571,10 @@ export function App() {
         })
       else window.scrollTo(0, 0)
     })
-  }
+  }, [])
+  const navigate = (id: string | null, hash = '') =>
+    goTo(id !== null ? '/node/' + encodeURIComponent(id) : '/' + hash, hash)
+  const openLookingGlass = useCallback((id?: Id | null) => goTo(lookingGlassPath(id)), [goTo])
   const quickChange = useCallback((patch: Partial<Config>) => {
     setPrefs((current) => {
       const next = { ...current, ...selectConfig(patch) }
@@ -576,6 +594,7 @@ export function App() {
   const save = async () => {
     if (draft.customAccentHex && !/^#[\da-f]{6}$/i.test(draft.customAccentHex))
       throw new Error('强调色请填写 # 开头的六位十六进制值')
+    if (draft.lookingGlassJson !== undefined) validateLookingGlassConfig(draft.lookingGlassJson)
     for (const key of [
       'nodeMetaJson',
       'meshProbeMappingJson',
@@ -626,7 +645,7 @@ export function App() {
     if (admin) acceptSitePatch(await saveConfig({ routeHopsJson }))
     else quickChange({ routeHopsJson })
   }
-  const activeNode = monitor.nodes.find((node) => String(node.id) === route)
+  const activeNode = monitor.nodes.find((node) => String(node.id) === route.id)
   const drawerNode = monitor.nodes.find((node) => String(node.id) === drawer)
   const detailProps = (node: Node) => ({
     node,
@@ -639,6 +658,7 @@ export function App() {
     routes,
     tone,
     onCalibrate: () => setCalibrate(String(node.id)),
+    onLookingGlass: openLookingGlass,
     onSaveHops: saveHops,
     historyDays: monitor.me.history_days,
     refresh,
@@ -670,7 +690,8 @@ export function App() {
         onChange={quickChange}
         onStudio={() => setStudio(true)}
         onNavigate={(hash) => navigate(null, hash)}
-        route={route}
+        page={route.page}
+        onLookingGlass={() => openLookingGlass()}
         active={active}
         siteName={siteName}
         hasBackhaul={config.showBackhaulSection}
@@ -682,9 +703,27 @@ export function App() {
             <div>{monitor.error}</div>
           </Glass>
         )}
-        {route !== null ? (
+        {route.page === 'lg' ? (
+          <Suspense fallback={<Glass className="empty-state">正在打开 Looking Glass…</Glass>}>
+            <LookingGlass
+              id={route.id}
+              nodes={nodes}
+              loaded={monitor.loaded}
+              meta={meta}
+              probes={probes}
+              links={links}
+              routes={routes}
+              config={config}
+              mapping={mapping}
+              urls={lgUrls}
+              error={meshError}
+              refresh={refresh}
+              onNode={openLookingGlass}
+            />
+          </Suspense>
+        ) : route.page === 'node' ? (
           activeNode ? (
-            <NodeDetail key={route} {...detailProps(activeNode)} onBack={() => navigate(null)} />
+            <NodeDetail key={route.id} {...detailProps(activeNode)} onBack={() => navigate(null)} />
           ) : (
             <Glass className="empty-state">
               <Globe2 size={25} />
@@ -835,13 +874,16 @@ export function App() {
                         key={id}
                         node={node}
                         meta={meta[id]}
-                        samples={monitor.samples.get(id) ?? emptySamples}
+                        rules={cardRules}
+                        nodes={nodes}
+                        mapping={mapping}
                         compared={ids.includes(id)}
                         compareDisabled={ids.length >= 4}
                         toggleCompare={toggleCompare}
                         data={ledger.get(id)!}
                         probes={probes.get(id)}
                         onOpen={openNode}
+                        onLookingGlass={openLookingGlass}
                       />
                     )
                   })}

@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import manifest from '../../../theme.json'
 import pkg from '../../../package.json'
-import { applyConfigPatch, defaults, fields, loadConfig, resolveTone, saveConfig, selectConfig } from '../config'
+import {
+  applyConfigPatch,
+  defaults,
+  fields,
+  loadConfig,
+  resolveTone,
+  saveConfig,
+  selectConfig,
+  validateLookingGlassConfig,
+} from '../config'
 import { fits, validateManifest } from '../schema.mjs'
 
 test('complete manifest follows the hub contract and declares every editable setting exactly once', () => {
@@ -14,9 +23,13 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(defaults.accentPreset, 'glacier')
   assert.equal(defaults.auroraPreset, 'obsidian')
   assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
-  assert.equal(fields.length, 37)
+  assert.equal(fields.length, 39)
   assert.equal(defaults.trafficLedgerJson, '{}')
   assert.equal(defaults.routeHopsJson, '{}')
+  assert.equal(defaults.cardLatencyRulesText, '')
+  assert.equal(defaults.lookingGlassJson, '{}')
+  assert.equal(fields.find((field) => field.key === 'cardLatencyRulesText')?.type, 'text')
+  assert.equal(fields.find((field) => field.key === 'lookingGlassJson')?.type, 'text')
   assert.equal(Object.keys(defaults).length, fields.length)
   for (const field of fields) assert.ok(fits(field, defaults[field.key as keyof typeof defaults]))
 })
@@ -72,6 +85,20 @@ test('config save reads raw state, removes defaults and preserves future or unkn
   assert.equal(calls[1].init?.method, 'PUT')
   assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { bgDim: 17, future: 4, glassBlur: 22 })
   assert.throws(() => applyConfigPatch({}, { glassBlur: 3 }))
+})
+
+test('card rules and Looking Glass settings persist as manifest text and reset to defaults', () => {
+  const settings = {
+    cardLatencyRulesText: '香港=HKG\n德国=19',
+    lookingGlassJson: '{"1":"https://lg.example.com"}',
+  }
+  assert.deepEqual(selectConfig(settings), settings)
+  assert.deepEqual(applyConfigPatch({}, settings), settings)
+  assert.deepEqual(applyConfigPatch(settings, { cardLatencyRulesText: '', lookingGlassJson: '{}' }), {})
+  assert.deepEqual(selectConfig({ cardLatencyRulesText: ['HKG'], lookingGlassJson: {} }), {})
+  assert.doesNotThrow(() => validateLookingGlassConfig(settings.lookingGlassJson))
+  for (const value of ['[]', 'null', 'oops', '{"1":4}', '{"1":"javascript:alert(1)"}'])
+    assert.throws(() => validateLookingGlassConfig(value))
 })
 
 test('loadConfig tolerates both unavailable endpoints and invalid saved values', async (t) => {

@@ -62,7 +62,7 @@ function getSphereLut(size: number): SphereLut {
       if (depth <= 0) continue
       const front = Math.sqrt(depth)
       const sun = -0.68 * east + 0.47 * north + 0.43 * front
-      const diffuse = 0.23 + 0.91 * Math.max(0, Math.min(1, sun * 2.4 + 0.19))
+      const diffuse = 0.50 + 0.66 * Math.max(0, Math.min(1, sun * 2.1 + 0.32))
       tmpOffset[count] = (row + x) << 2
       tmpEast[count] = east
       tmpNorth[count] = north

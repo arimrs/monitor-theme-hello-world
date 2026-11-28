@@ -45,7 +45,6 @@ export function useVisible() {
 
 export function useMonitor() {
   const [nodes, setNodes] = useState<Node[]>([])
-  const [samples, setSamples] = useState(new Map<string, Node['metrics'][]>())
   const refreshNodes = async () => {
     const list = parseNodes(await withTimeout(15000, (signal) => api('/api/nodes', { signal })))
     setNodes(list)
@@ -84,15 +83,6 @@ export function useMonitor() {
     }
 
     const setSnapshot = (list: Node[]) => {
-      setSamples(
-        (previous) =>
-          new Map(
-            list.map((node) => [
-              String(node.id),
-              [...(previous.get(String(node.id)) ?? []).slice(-23), node.metrics],
-            ]),
-          ),
-      )
       setNodes(list)
       setLoaded(true)
       setError('')
@@ -223,5 +213,5 @@ export function useMonitor() {
     }
   }, [])
 
-  return { nodes, samples, refreshNodes, me, loaded, initial, connection, error: error || meError }
+  return { nodes, refreshNodes, me, loaded, initial, connection, error: error || meError }
 }

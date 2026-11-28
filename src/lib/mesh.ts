@@ -45,6 +45,7 @@ export type Probe = {
   windowLoss: number
   ts: number
   points: Ping[]
+  step?: number
 }
 export function probeSummaries(history: History): Probe[] {
   return pingSeries(history.ping, history.probes).flatMap((series) => {
@@ -72,6 +73,7 @@ export function probeSummaries(history: History): Probe[] {
           : series.points.reduce((sum, point) => sum + (point.loss ?? 0), 0) / series.points.length,
         ts: latest.ts,
         points: series.points,
+        step: history.step,
       },
     ]
   })
@@ -247,10 +249,10 @@ export function withMeshSlot<T>(operation: () => Promise<T>, signal?: AbortSigna
     runNext()
   })
 }
-export function useMeshData(nodes: Node[], refresh: number, refreshKey: number) {
+export function useMeshData(nodes: Node[], refresh: number, refreshKey: number, includeOffline = false) {
   const idsKey = JSON.stringify(
     nodes
-      .filter((node) => node.online)
+      .filter((node) => includeOffline || node.online)
       .map((node) => String(node.id))
       .sort(),
   )
@@ -307,8 +309,8 @@ export function useMeshData(nodes: Node[], refresh: number, refreshKey: number) 
     }
   }, [idsKey, refresh, refreshKey, visible])
   return useMemo(() => {
-    const online = new Set<string>(JSON.parse(idsKey))
-    return { probes: new Map([...data.probes].filter(([id]) => online.has(id))), error: data.error }
+    const requested = new Set<string>(JSON.parse(idsKey))
+    return { probes: new Map([...data.probes].filter(([id]) => requested.has(id))), error: data.error }
   }, [data, idsKey])
 }
 

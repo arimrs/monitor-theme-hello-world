@@ -36,6 +36,8 @@ export type Config = {
   nodeMetaJson: string
   trafficLedgerJson: string
   showBackhaulSection: boolean
+  cardLatencyRulesText: string
+  lookingGlassJson: string
   showMeshMatrix: boolean
   alertEnabled: boolean
   alertTitle: string

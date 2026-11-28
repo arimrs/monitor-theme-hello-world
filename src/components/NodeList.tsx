@@ -1,5 +1,4 @@
-import { memo } from 'react'
-import { Sparkline } from './Sparkline'
+import { memo, useMemo } from 'react'
 import { trafficForecast, trafficModes } from '../lib/traffic'
 import {
   ArrowDown,
@@ -12,12 +11,15 @@ import {
   Server,
   Workflow,
 } from 'lucide-react'
-import { carrierName, carriers, probeCategory } from '../lib/backhaul'
+import { categoryFor } from '../lib/backhaul'
+import { cardLatencyRows, type parseCardLatencyRules } from '../lib/cardLatency'
 import { currency, expiryLabel, type Finance } from '../lib/finance'
-import { asnFor, latencyColor, latencyText, meanLatency, type Probe } from '../lib/mesh'
+import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass'
+import { asnFor, latencyText, meanLatency, type Probe } from '../lib/mesh'
 import { amount, bytes, duration, finite, flag, lastSeenAgo, percentage, str } from '../lib/protocol'
 import type { MetaMap, Node, NodeMeta } from '../lib/types'
 import { NodeFinance } from './FinanceSummaryBar'
+import { LatencyStrips } from './LatencyStrips'
 import { Bar, Chip, Glass } from './UI'
 
 export const sortOptions = [
@@ -159,28 +161,16 @@ export function LiveTraffic({ node }: { node: Node }) {
   )
 }
 
-export function BackhaulPills({ probes, online }: { probes?: Probe[]; online: boolean }) {
-  return (
-    <div className="backhaul-pills">
-      {carriers.map((carrier) => {
-        const probe = online ? probes?.find((probe) => probeCategory(probe.name) === carrier) : undefined
-        return (
-          <Chip key={carrier} tone={probe ? latencyColor(probe.latest, probe.loss) : ''} title={probe?.name}>
-            {carrierName[carrier]} <b>{latencyText(probe?.latest)}</b>
-          </Chip>
-        )
-      })}
-    </div>
-  )
-}
-
 export const NodeCard = memo(function NodeCard({
   node,
   meta,
   data,
   probes,
   onOpen,
-  samples,
+  onLookingGlass,
+  rules,
+  nodes,
+  mapping,
   compared,
   toggleCompare,
   compareDisabled,
@@ -189,12 +179,20 @@ export const NodeCard = memo(function NodeCard({
   meta?: NodeMeta
   data: Finance
   probes?: Probe[]
-  samples: Node['metrics'][]
+  rules: ReturnType<typeof parseCardLatencyRules>
+  nodes: Node[]
+  mapping: Record<string, unknown>
   compared: boolean
   compareDisabled: boolean
   toggleCompare: (id: string) => void
   onOpen: (id: Node['id']) => void
+  onLookingGlass: (id: Node['id']) => void
 }) {
+  const remark = remarkWithoutLookingGlass(str(node.public_remark))
+  const rows = useMemo(
+    () => cardLatencyRows(rules, probes ?? [], (probe) => categoryFor(probe, node, nodes, mapping)),
+    [rules, probes, node, nodes, mapping],
+  )
   return (
     <Glass className="node-card">
       <div className="node-card-header">
@@ -229,25 +227,26 @@ export const NodeCard = memo(function NodeCard({
       <div className="node-subtitle">
         <NodeStatus node={node} />
         {str(node.os) && <span title={str(node.os)}>{str(node.os)}</span>}
+        <a
+          className="card-lg"
+          href={lookingGlassPath(node.id)}
+          title="Looking Glass 诊断"
+          aria-label={`${node.name} Looking Glass 诊断`}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            onLookingGlass(node.id)
+          }}
+        >LG <ArrowUpRight size={11} /></a>
       </div>
-      {str(node.public_remark) && <p className="node-remark">{str(node.public_remark)}</p>}
+      {remark && <p className="node-remark">{remark}</p>}
       <LiveGauges node={node} />
       <LiveTraffic node={node} />
-      <div className="card-trends">
-        {(
-          [
-            ['CPU', samples.map((m) => m?.cpu ?? null)],
-            ['网络', samples.map((m) => (m ? amount(m.net_rx) + amount(m.net_tx) : null))],
-            ['Ping', probes?.find((p) => p.points.length)?.points.map((p) => p.latency) ?? []],
-          ] as const
-        ).map(([label, values]) => (
-          <div key={label}>
-            <small>{label}</small>
-            <Sparkline label={label + ' 最近读数'} values={values} />
-          </div>
+      <div className="card-latency" role="group" aria-label="近期探测时延与丢包率">
+        {rows.map(({ label, probe }, index) => (
+          <LatencyStrips key={index} label={label} probe={probe} />
         ))}
       </div>
-      <BackhaulPills probes={probes} online={node.online} />
       <NodeFinance data={data} />
     </Glass>
   )

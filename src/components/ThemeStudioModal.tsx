@@ -43,7 +43,11 @@ const topology = [
   'cityRulesText',
 ] as const
 const finance = ['showFinanceBar', 'baseCurrency', 'exchangeRatesJson', 'showBackhaulSection'] as const
-const site = ['alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
+const site = ['cardLatencyRulesText', 'lookingGlassJson', 'alertEnabled', 'alertTitle', 'alertContent', 'footerText'] as const
+const settingExamples = {
+  cardLatencyRulesText: '电信=上海电信\n联通=北京联通\n移动=广东移动\n香港=HKG\n德国=19',
+  lookingGlassJson: '{"1": "https://lg.example.com"}\n[LG:https://lg.example.com]',
+}
 const studioTabs = [
   { title: '外观与背景', icon: Palette },
   { title: '地球与互联', icon: Globe2 },
@@ -145,13 +149,16 @@ function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { k
             {field.type === 'text' && (
               <textarea
                 className="control"
-                rows={key === 'routeHopsJson' ? 6 : 3}
+                rows={key === 'routeHopsJson' ? 6 : key === 'cardLatencyRulesText' ? 5 : 3}
                 value={String(value)}
                 spellCheck={false}
                 onChange={(event) => set(event.target.value)}
               />
             )}
             <small>{field.help}</small>
+            {(key === 'cardLatencyRulesText' || key === 'lookingGlassJson') && (
+              <code className="setting-example">{settingExamples[key]}</code>
+            )}
           </label>
         )
       })}

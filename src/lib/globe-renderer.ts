@@ -174,18 +174,23 @@ function drawEarth(
     const path = geoPath(projection.precision(moving ? 1.2 : 0.45), g)
     if (!flat) {
       const halo = g.createRadialGradient(cx, cy, radius * 0.98, cx, cy, radius * 1.16)
-      halo.addColorStop(0, '#74deffc0')
-      halo.addColorStop(0.16, '#2bbafa60')
+      halo.addColorStop(0, raster || atmosphere ? '#67e8f9dd' : '#74deffc0')
+      halo.addColorStop(0.16, raster || atmosphere ? '#38bdf874' : '#2bbafa60')
       halo.addColorStop(0.5, '#359bd21d')
       halo.addColorStop(1, '#219ced00')
       g.fillStyle = halo
       disc(g, cx, cy, radius * 1.16)
       const ocean = g.createRadialGradient(cx - radius * 0.46, cy - radius * 0.54, 0, cx, cy, radius * 1.05)
-      ocean.addColorStop(0, light ? '#b4e6f1' : atmosphere ? '#3589ac' : '#538fae')
-      ocean.addColorStop(0.48, light ? '#80b6d0' : '#20557b')
-      ocean.addColorStop(0.82, light ? '#4883a6' : '#122f51')
-      ocean.addColorStop(0.96, light ? '#619ab9' : '#1b5274')
-      ocean.addColorStop(1, '#9cefff')
+      if (raster) {
+        ocean.addColorStop(0, light ? '#d4ecf7' : '#09172a')
+        ocean.addColorStop(1, light ? '#9ecbe0' : '#050d1a')
+      } else {
+        ocean.addColorStop(0, light ? '#b4e6f1' : atmosphere ? '#3589ac' : '#538fae')
+        ocean.addColorStop(0.48, light ? '#80b6d0' : '#20557b')
+        ocean.addColorStop(0.82, light ? '#4883a6' : '#122f51')
+        ocean.addColorStop(0.96, light ? '#619ab9' : '#1b5274')
+        ocean.addColorStop(1, '#9cefff')
+      }
       g.fillStyle = ocean
       disc(g, cx, cy, radius)
     }
@@ -193,9 +198,12 @@ function drawEarth(
     if (flat) {
       land.addColorStop(0, light ? '#b5cdd3' : '#486073')
       land.addColorStop(1, light ? '#91acba' : '#2c465b')
+    } else if (raster) {
+      land.addColorStop(0, light ? '#48829b' : '#194863')
+      land.addColorStop(1, light ? '#2d5e76' : '#103149')
     } else {
       land.addColorStop(0, atmosphere ? '#9bc9a1' : '#b8e8ed')
-      land.addColorStop(0.42, atmosphere ? '#5d9f8d' : raster ? '#31728a' : '#74b4c7')
+      land.addColorStop(0.42, atmosphere ? '#5d9f8d' : '#74b4c7')
       land.addColorStop(0.73, atmosphere ? '#315f65' : '#427d9b')
       land.addColorStop(1, '#1d4057')
     }
@@ -221,16 +229,26 @@ function drawEarth(
       )
       g.restore()
     }
-    if (atmosphere) g.strokeStyle = '#aadaca66'
+    if (atmosphere) {
+      g.strokeStyle = light ? '#1c425c80' : '#d9f9ef99'
+      g.lineWidth = 0.95
+    } else if (raster) {
+      g.strokeStyle = light ? '#16425b' : '#67e8f9cc'
+      g.lineWidth = 1.05
+    }
     g.stroke()
-    g.strokeStyle = light ? '#2c536624' : '#b4dfee26'
+    g.strokeStyle = light ? '#2c536624' : raster ? '#7dd3fc33' : '#b4dfee26'
     g.lineWidth = 0.55
     g.beginPath()
     path(gridLines)
     g.stroke()
     if (raster) {
-      g.fillStyle = light ? '#d6ffff' : '#b8fbff'
-      const dotRadius = Math.max(0.7, radius * 0.005)
+      g.fillStyle = light ? '#0c3b52' : '#8efaff'
+      const dotRadius = Math.max(1.1, radius * 0.0072)
+      if (light) {
+        g.strokeStyle = '#e0f7ff'
+        g.lineWidth = 0.55
+      }
       g.beginPath()
       for (let i = 0; i < worldDotVectors.length; i++) {
         const v = worldDotVectors[i]
@@ -242,29 +260,38 @@ function drawEarth(
         g.arc(px, py, dotRadius, 0, tau)
       }
       g.fill()
+      if (light) g.stroke()
       g.save()
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)
       g.clip()
-      g.fillStyle = '#05192c47'
+      g.fillStyle = light ? '#16384d14' : '#020a1622'
       for (let y = cy - radius; y < cy + radius; y += 3.5) g.fillRect(cx - radius, y, radius * 2, 0.8)
       g.restore()
     }
     if (!flat) {
-      const shade = g.createLinearGradient(cx - radius, cy - radius * 0.3, cx + radius * 0.8, cy + radius * 0.6)
-      shade.addColorStop(0, '#daf7ff16')
-      shade.addColorStop(atmosphere ? 0.46 : 0.53, '#071f3e00')
-      shade.addColorStop(atmosphere ? 0.72 : 0.9, atmosphere ? '#06152ca8' : '#071e3f40')
-      shade.addColorStop(1, '#04183090')
-      g.fillStyle = shade
-      disc(g, cx, cy, radius)
+      if (!raster) {
+        const shade = g.createLinearGradient(cx - radius, cy - radius * 0.3, cx + radius * 0.8, cy + radius * 0.6)
+        shade.addColorStop(0, '#daf7ff16')
+        if (atmosphere) {
+          shade.addColorStop(0.62, '#06152c00')
+          shade.addColorStop(0.86, '#05132652')
+          shade.addColorStop(1, '#04102078')
+        } else {
+          shade.addColorStop(0.53, '#071f3e00')
+          shade.addColorStop(0.9, '#071e3f40')
+          shade.addColorStop(1, '#04183090')
+        }
+        g.fillStyle = shade
+        disc(g, cx, cy, radius)
+      }
       const rim = g.createRadialGradient(cx, cy, radius * 0.91, cx, cy, radius)
       rim.addColorStop(0, '#a9edff00')
       rim.addColorStop(0.76, '#60dae321')
-      rim.addColorStop(1, '#b0f7ffc4')
+      rim.addColorStop(1, raster || atmosphere ? (light ? '#38bdf899' : '#67e8f9c4') : '#b0f7ffc4')
       g.fillStyle = rim
       disc(g, cx, cy, radius)
-      g.strokeStyle = '#b3f4ff'
+      g.strokeStyle = raster || atmosphere ? (light ? '#38bdf8' : '#67e8f9') : '#b3f4ff'
       g.lineWidth = 1.25
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)

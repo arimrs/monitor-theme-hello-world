@@ -1,0 +1,122 @@
+import { carrierName, carriers, probeCategory, type Category } from './backhaul'
+import type { Probe } from './mesh'
+import type { Ping } from './types'
+
+export const stripLength = 20
+const maxRules = 6
+
+type Rule = { label?: string; target: string }
+type NamedProbe = Pick<Probe, 'id' | 'name'>
+export type LatencyRow<T = Probe> = { label: string; probe?: T }
+export type LatencyBucket = { ts: number; rtt: number | null; loss: number }
+
+export function parseCardLatencyRules(text: string): Rule[] {
+  return text
+    .split(/[\r\n,，]+/)
+    .flatMap((entry) => {
+      const separator = entry.indexOf('=')
+      const label = separator < 0 ? undefined : entry.slice(0, separator).trim() || undefined
+      const target = entry.slice(separator + 1).trim()
+      return target ? [{ label, target }] : []
+    })
+    .slice(0, maxRules)
+}
+
+export function cardLatencyRows<T extends NamedProbe>(
+  rules: Rule[],
+  probes: T[],
+  category: (probe: T) => Category = (probe) => probeCategory(probe.name),
+): LatencyRow<T>[] {
+  if (rules.length) {
+    return rules.slice(0, maxRules).map(({ label, target }) => {
+      const keyword = target.toLowerCase()
+      const probe =
+        probes.find((item) => item.id === target) ??
+        probes.find((item) => item.name.toLowerCase().includes(keyword))
+      return { label: label ?? probe?.name ?? target, probe }
+    })
+  }
+  const classified = probes.map((probe) => ({ probe, category: category(probe) }))
+  const defaults = carriers.map((key) => ({
+    label: carrierName[key],
+    probe: classified.find((row) => row.category === key)?.probe,
+  }))
+  const publicProbes = classified.filter((row) => row.category !== 'mesh')
+  return defaults.some((row) => row.probe) || !publicProbes.length
+    ? defaults
+    : publicProbes.slice(0, 3).map(({ probe }) => ({ label: probe.name, probe }))
+}
+
+export function rttStats(values: Array<number | null>) {
+  let min: number | null = null
+  let max: number | null = null
+  let sum = 0
+  let count = 0
+  let variation = 0
+  let pairs = 0
+  let previous: number | null = null
+  for (const value of values) {
+    if (value !== null) {
+      min = min === null ? value : Math.min(min, value)
+      max = max === null ? value : Math.max(max, value)
+      sum += value
+      count++
+      if (previous !== null) {
+        variation += Math.abs(value - previous)
+        pairs++
+      }
+    }
+    previous = value
+  }
+  return { min, max, avg: count ? sum / count : null, jitter: pairs ? variation / pairs : null }
+}
+
+const pointLoss = (point: Ping) => point.loss ?? (point.latency === null ? 100 : 0)
+const averageLoss = (points: Ping[]) =>
+  points.length ? points.reduce((sum, point) => sum + pointLoss(point), 0) / points.length : undefined
+
+function inferStep(points: Ping[]) {
+  const gaps = points
+    .slice(1)
+    .map((point, i) => point.ts - points[i].ts)
+    .filter((gap) => gap > 0)
+    .sort((a, b) => a - b)
+  return gaps[Math.floor((gaps.length - 1) / 2)] ?? 60
+}
+
+export function summarizeLatency(points: Ping[] = [], step?: number) {
+  const sorted = [...points].sort((a, b) => a.ts - b.ts)
+  const width = step && Number.isFinite(step) && step > 0 ? step : inferStep(sorted)
+  const end = sorted.at(-1)?.ts ?? 0
+  const groups = Array.from({ length: stripLength }, () => [] as Ping[])
+  const recent = sorted.filter((point) => end - point.ts < stripLength * width)
+  for (const point of recent) {
+    groups[stripLength - 1 - Math.floor((end - point.ts) / width)].push(point)
+  }
+  const buckets = groups.map((group): LatencyBucket | undefined => {
+    const latest = group.at(-1)
+    if (!latest) return undefined
+    return {
+      ts: latest.ts,
+      rtt: rttStats(group.map((point) => point.latency)).avg,
+      loss: averageLoss(group)!,
+    }
+  })
+  const stats = rttStats(recent.map((point) => point.latency))
+  for (const { band } of recent) {
+    if (!band) continue
+    stats.min = Math.min(stats.min ?? band[0], band[0])
+    stats.max = Math.max(stats.max ?? band[1], band[1])
+  }
+  return { latest: recent.at(-1)?.latency, loss: averageLoss(recent), buckets, ...stats }
+}
+
+export const rttLabel = (rtt: number | null | undefined) =>
+  rtt === undefined ? '—' : rtt === null ? '超时' : `${Number(rtt.toFixed(1))}ms`
+export const lossLabel = (loss: number | undefined) => (loss === undefined ? '—' : `${loss.toFixed(1)}%`)
+export const rttTone = (rtt: number | null | undefined) =>
+  rtt === undefined ? 'empty' : rtt === null || rtt > 180 ? 'bad' : rtt < 80 ? 'good' : 'warn'
+export const lossTone = (loss: number | undefined) =>
+  loss === undefined ? 'empty' : loss > 5 ? 'bad' : loss > 1 ? 'warn' : 'low'
+export const bucketLossTone = (loss: number | undefined) =>
+  loss === undefined ? 'empty' : loss > 10 ? 'bad' : loss > 0 ? 'warn' : 'good'

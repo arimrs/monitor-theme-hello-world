@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowUpRight, CircuitBoard, GitFork, Radio, Route } from 'lucide-react'
 import { asnFor, type MeshLink, type Probe } from '../lib/mesh'
+import { lookingGlassPath, remarkWithoutLookingGlass } from '../lib/lookingGlass'
 import { duration, finite, flag, str } from '../lib/protocol'
 import type { Finance } from '../lib/finance'
 import type { RouteTrace } from '../lib/routing'
@@ -24,6 +25,7 @@ export type DetailProps = {
   tone: 'light' | 'dark'
   historyDays: unknown
   onCalibrate: () => void
+  onLookingGlass: (id: Node['id']) => void
   onSaveHops?: (nextJson: string) => Promise<void> | void
   refresh: number
 }
@@ -42,6 +44,7 @@ export function NodeDetail({
   refresh,
   quick,
   onCalibrate,
+  onLookingGlass,
   onSaveHops,
   onPage,
   onBack,
@@ -53,6 +56,7 @@ export function NodeDetail({
   const id = String(node.id)
   const nodeMeta = meta[id]
   const peer = asnFor(node, nodeMeta)
+  const remark = remarkWithoutLookingGlass(str(node.public_remark))
   const personalLinks = links.filter((link) => String(link.source.id) === id || String(link.target.id) === id)
   const specs = [
     ['处理器', str(node.cpu_name)],
@@ -83,14 +87,21 @@ export function NodeDetail({
             {nodeMeta?.city && <Chip>{nodeMeta.city}</Chip>}
           </div>
         </div>
-        {quick && (
-          <button className="control" onClick={onPage}>
-            完整详情 <ArrowUpRight size={15} />
-          </button>
-        )}
-        {(str(node.public_remark) || peer.org) && (
-          <p>{[str(node.public_remark), peer.org].filter(Boolean).join(' · ')}</p>
-        )}
+        <div className="detail-actions">
+          <a className="control" href={lookingGlassPath(node.id)} onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            onLookingGlass(node.id)
+          }}>
+            <Route size={15} /> LG 诊断
+          </a>
+          {quick && (
+            <button className="control" onClick={onPage}>
+              完整详情 <ArrowUpRight size={15} />
+            </button>
+          )}
+        </div>
+        {(remark || peer.org) && <p>{[remark, peer.org].filter(Boolean).join(' · ')}</p>}
       </Glass>
       <div className="detail-facts">
         <Glass className="detail-panel">
