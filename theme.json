@@ -2,8 +2,8 @@
   "name": "Hello World · 液态光栅地球",
   "short": "hello-world",
   "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.0.1",
-  "author": "Sakurado",
+  "version": "1.0.2",
+  "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
     {

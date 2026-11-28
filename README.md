@@ -35,7 +35,7 @@ tar -xzf theme.tar.gz -C /opt/monitor/data/themes/hello-world
 
 ```bash
 npm ci
-MONITOR_HUB=https://seek.sakurado.top npm run dev
+MONITOR_HUB=http://127.0.0.1:9911 npm run dev
 npx tsc --noEmit
 npm test
 npm run build

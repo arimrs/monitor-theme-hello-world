@@ -22,7 +22,7 @@ const vite = configured
       ],
       {
         stdio: 'inherit',
-        env: { ...process.env, MONITOR_HUB: process.env.MONITOR_HUB || 'https://seek.sakurado.top' },
+        env: { ...process.env, MONITOR_HUB: process.env.MONITOR_HUB || 'http://127.0.0.1:9911' },
       },
     )
 let browser
