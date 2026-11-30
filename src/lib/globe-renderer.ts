@@ -2,7 +2,9 @@ import { geoEquirectangular, geoGraticule, geoOrthographic, geoPath } from 'd3-g
 import { shadedEarth } from './earth-relief'
 import { worldPolygons } from '../data/worldPolygons'
 import { worldDots } from '../data/worldDots'
+import { worldCities } from '../data/worldCities'
 import { greatCircle, unit, type Vector } from './geo'
+import { arcLabelCandidates, clearSpace, dotBox, placeLabel, popCandidates, waypointCandidates, type LabelBox } from './globe-labels'
 import { latencyColor, latencyText, type MeshLink } from './mesh'
 import type { RouteHop, RouteTrace } from './routing'
 import type { Geo, GlobeMode, Node } from './types'
@@ -11,7 +13,7 @@ export type Beacon = { node: Node; geo: Geo; asn: string; pop: string }
 export type Point = { x: number; y: number; z: number }
 export type PositionedBeacon = Point & {
   beam: Beacon
-  label?: { x: number; y: number; width: number; height: number }
+  label?: LabelBox
 }
 export type ArcHit = { points: (Point | null)[]; link: MeshLink }
 export type GlobeData = {
@@ -37,6 +39,8 @@ export type View = {
   motion: boolean
   showAsn: boolean
   interactive?: boolean
+  topSafe?: number
+  bottomSafe?: number
 }
 
 const rad = Math.PI / 180
@@ -100,10 +104,61 @@ function disc(ctx: CanvasRenderingContext2D, x: number, y: number, radius: numbe
 }
 
 type Dimensions = Pick<View, 'width' | 'height' | 'zoom'>
+type Camera = Pick<View, 'lon' | 'lat' | 'zoom'>
 const sphereRadius = ({ width, height, zoom }: Dimensions) => Math.min(width * 0.36, height * 0.385) * zoom
 const mapScale = ({ width, height, zoom }: Dimensions) => Math.min(width / 405, height / 230) * zoom
-export const clampGlobeZoom = (zoom: number) => Math.max(0.68, Math.min(2.8, zoom))
+export const clampGlobeZoom = (zoom: number) => Math.max(0.65, Math.min(4.8, zoom))
 export const wheelZoomFactor = (deltaPixels: number) => Math.max(0.75, Math.min(1.35, Math.exp(-deltaPixels * 0.0014)))
+export const shouldAutoRotate = (mode: GlobeMode, enabled: boolean, focus?: string) =>
+  mode !== 'raster-flat' && enabled && !focus
+
+export function clampGlobeLatitude(lat: number, view: Dimensions & Pick<View, 'mode'>) {
+  const limit = view.mode === 'raster-flat' && view.width > 0 && view.height > 0
+    ? Math.max(0, 90 - view.height / (2 * mapScale(view)))
+    : 82
+  return Math.max(-limit, Math.min(limit, lat))
+}
+
+export function zoomAtPointer(view: Camera & Dimensions & Pick<View, 'mode'>, factor: number, x: number, y: number): Camera {
+  const zoom = clampGlobeZoom(view.zoom * factor)
+  const next = { zoom, lon: view.lon, lat: view.lat }
+  const flat = view.mode === 'raster-flat'
+  const dx = x - view.width / 2
+  const dy = view.height * (flat ? 0.5 : 0.49) - y
+  if (flat) {
+    const delta = 1 / mapScale(view) - 1 / mapScale({ ...view, zoom })
+    next.lon += dx * delta
+    next.lat += dy * delta
+  } else {
+    const radius = sphereRadius(view)
+    const newRadius = radius * zoom / view.zoom
+    if (Math.hypot(dx, dy) < Math.min(radius, newRadius)) {
+      const east = dx / radius, up = dy / radius
+      const forward = Math.sqrt(1 - east ** 2 - up ** 2)
+      const sinLat = Math.sin(view.lat * rad), cosLat = Math.cos(view.lat * rad)
+      const worldY = up * cosLat + forward * sinLat
+      const lon = view.lon * rad + Math.atan2(east, forward * cosLat - up * sinLat)
+      const newEast = dx / newRadius, newUp = dy / newRadius
+      const newForward = Math.sqrt(1 - newEast ** 2 - newUp ** 2)
+      const pitchRadius = Math.hypot(newUp, newForward)
+      if (Math.abs(worldY) <= pitchRadius) {
+        const pitch = Math.asin(worldY / pitchRadius)
+        const angle = Math.atan2(newUp, newForward)
+        // Both solutions keep the same latitude under the pointer. Use the closest camera pitch.
+        const candidates = [pitch - angle, Math.PI - pitch - angle, -Math.PI - pitch - angle]
+        const lat = candidates
+          .filter((candidate) => Math.abs(candidate / rad) <= 82)
+          .sort((a, b) => Math.abs(a / rad - view.lat) - Math.abs(b / rad - view.lat))[0]
+        if (lat !== undefined) {
+          next.lat = lat / rad
+          next.lon = (lon - Math.atan2(newEast, newForward * Math.cos(lat) - newUp * Math.sin(lat))) / rad
+        }
+      }
+    }
+  }
+  next.lat = clampGlobeLatitude(next.lat, { ...view, zoom })
+  return next
+}
 
 export function dragDeltaToViewDelta(dx: number, dy: number, view: Dimensions & Pick<View, 'lat' | 'mode'>) {
   const flat = view.mode === 'raster-flat'
@@ -245,9 +300,9 @@ function drawEarth(
     g.beginPath()
     path(gridLines)
     g.stroke()
-    if (raster) {
+    if (raster && view.zoom < 1.35) {
       g.fillStyle = light ? '#0c3b52' : '#8efaff'
-      const dotRadius = Math.max(1.1, radius * 0.0072)
+      const dotRadius = 1.25
       if (light) {
         g.strokeStyle = '#e0f7ff'
         g.lineWidth = 0.55
@@ -264,12 +319,15 @@ function drawEarth(
       }
       g.fill()
       if (light) g.stroke()
+    }
+    if (raster) {
       g.save()
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)
       g.clip()
       g.fillStyle = light ? '#16384d14' : '#020a1622'
-      for (let y = cy - radius; y < cy + radius; y += 3.5) g.fillRect(cx - radius, y, radius * 2, 0.8)
+      for (let y = Math.max(0, cy - radius); y < Math.min(height, cy + radius); y += 3.5)
+        g.fillRect(cx - radius, y, radius * 2, 0.8)
       g.restore()
     }
     if (!flat) {
@@ -306,7 +364,7 @@ function drawEarth(
         g.arc(cx, cy, radius - 4, 3.58, 4.65)
         g.stroke()
       }
-    } else {
+    } else if (view.zoom < 1.35) {
       g.font = '600 9px "JetBrains Mono Variable", "Inter Variable", monospace'
       g.textAlign = 'center'
       g.fillStyle = light ? '#466171' : '#9ab4c4'
@@ -327,18 +385,33 @@ function drawEarth(
   ctx.drawImage(cache.canvas, 0, 0, width, height)
 }
 
+const waypointRadius = 4.8
+const cityFont = '600 9.5px "Inter Variable", sans-serif'
+const waypointFont = '600 10px "Inter Variable", "PingFang SC", sans-serif'
+const popFont = '600 11px "JetBrains Mono Variable", "Inter Variable", sans-serif'
+const pillFont = '600 10.5px "JetBrains Mono Variable", "Inter Variable", monospace'
+
+function drawTag(ctx: CanvasRenderingContext2D, box: LabelBox, fill: string, border: string, radius = 5) {
+  ctx.fillStyle = fill
+  ctx.strokeStyle = border
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.roundRect(box.x, box.y, box.width, box.height, radius)
+  ctx.fill()
+  ctx.stroke()
+}
+
 export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view: View) {
-  const { width, height, light, mode, time, motion } = view
+  const { width, height, light, mode, time, motion, zoom } = view
   const flat = mode === 'raster-flat'
   const nebula = mode === 'nebula-globe'
-  const cx = width * (view.focus && width <= 620 ? 0.73 : 0.5)
-  const cy = height * 0.49
+  const cx = width * 0.5
+  const cy = height * (flat ? 0.5 : 0.49)
   const radius = sphereRadius(view)
   const sinLon = Math.sin(view.lon * rad),
     cosLon = Math.cos(view.lon * rad)
   const sinLat = Math.sin(view.lat * rad),
     cosLat = Math.cos(view.lat * rad)
-  const grid = light ? '#47647a' : '#97acbb'
   const timePhase = motion ? time / 1000 : 0
   const project = ([x, y, z]: Vector): Point => {
     const horizontal = x * cosLon - z * sinLon
@@ -350,87 +423,214 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     }
   }
   const flatScale = mapScale(view)
+  const span = flatScale * 360
   const flatPoint = (lat: number, lng: number): Point => ({
     x: cx + (((((lng - view.lon + 540) % 360) + 360) % 360) - 180) * flatScale,
     y: cy - (lat - view.lat) * flatScale,
     z: 1,
   })
-  const geoPoint = ({ lat, lng }: Geo) => (flat ? flatPoint(lat, lng) : project(unit(lat, lng)))
+  const screenPoint = (lat: number, lng: number) => flat ? flatPoint(lat, lng) : project(unit(lat, lng))
+  const geoPoint = ({ lat, lng }: Geo) => screenPoint(lat, lng)
   const bounds = (p: Point, margin = 0) =>
     p.x >= margin && p.x <= width - margin && p.y >= margin && p.y <= height - margin
+  const topSafe = view.topSafe ?? 62
+  const bottomSafe = view.bottomSafe ?? 44
+  const safe = { x: 6, y: topSafe, width: width - 12, height: height - topSafe - bottomSafe }
+  const contrast = light ? '#ffffff' : '#040d1a'
+  const tagFill = light ? '#fffffff8' : '#081120f5'
+  const tagBorder = light ? '#64748b80' : '#7dd3fc66'
+  const tagInk = light ? '#0f172a' : '#f8fafc'
 
-  ctx.clearRect(0, 0, width, height)
-  drawEarth(ctx, view, cx, cy, radius, sinLon, cosLon, sinLat, cosLat, data.texture)
+  const routes = data.links.flatMap((link) => {
+    if (!link.sourceGeo || !link.targetGeo) return []
+    const sourceId = String(link.source.id)
+    const targetId = String(link.target.id)
+    const hovered = view.hover === link.key
+    const focused = view.focus === sourceId || view.focus === targetId
+    if (view.focus && !focused && !hovered) return []
+    const tone = latencyColor(link.probe.latest, link.probe.loss)
+    return [{
+      link, sourceId, targetId, hovered, focused, tone,
+      source: link.sourceGeo, target: link.targetGeo,
+      trace: data.routes?.get(link.key),
+      color: (light ? darkTones : tones)[tone],
+    }]
+  })
+  // The hovered route is painted above the network and is the sole source of transit waypoints.
+  routes.sort((a, b) => Number(a.hovered) - Number(b.hovered))
+  const seenCities = new Set<string>()
+  const labelled: LabelBox[] = []
+  const waypoints = routes.flatMap(({ hovered, focused, trace, color }) => {
+    if (!(view.hover ? hovered : focused) || !trace) return []
+    return trace.hops.flatMap((hop) => {
+      if (hop.isEndpoint || seenCities.has(hop.city)) return []
+      const point = screenPoint(hop.lat, hop.lng)
+      if (point.z <= 0.04 || !bounds(point, waypointRadius)) return []
+      const dot = dotBox(point, waypointRadius)
+      if (!clearSpace(dot, labelled, 0)) return []
+      seenCities.add(hop.city)
+      labelled.push(dot)
+      return [{ hop, point, color }]
+    })
+  })
+
   const beaconLocations: PositionedBeacon[] = data.beacons.flatMap((beam) => {
     const p = geoPoint(beam.geo)
     return p.z > 0.055 && bounds(p) ? [{ ...p, beam }] : []
   })
-  const occupied: Point[] = []
+  beaconLocations.sort((a, b) => Number(view.focus === String(b.beam.node.id)) - Number(view.focus === String(a.beam.node.id)))
+  const separation = Math.max(16, 22 - (zoom - 1) * 2)
+  const occupied = waypoints.map(({ point }) => point)
   for (const p of beaconLocations) {
     const base = { ...p }
-    for (let step = 0; occupied.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20); step++) {
+    const active = view.focus === String(p.beam.node.id)
+    const spacing = active ? Math.max(22, separation) : separation
+    // Use the nearest free position around co-located POPs, including at the viewport edges.
+    let best = { x: Math.max(6, Math.min(width - 6, base.x)), y: Math.max(6, Math.min(height - 6, base.y)) }
+    let clearance = 0
+    for (let step = 0; step <= 80; step++) {
+      if (bounds(p, 6)) {
+        const nearest = occupied.reduce((distance, q) => Math.min(distance, Math.hypot(q.x - p.x, q.y - p.y)), Infinity)
+        if (nearest > clearance) {
+          best = { x: p.x, y: p.y }
+          clearance = nearest
+        }
+        if (nearest >= spacing) break
+      }
       const angle = step * 2.39996
-      const offset = 22 * Math.sqrt(1 + step / 4)
+      const offset = spacing * Math.sqrt(1 + step / 4)
       p.x = base.x + Math.cos(angle) * offset
       p.y = base.y + Math.sin(angle) * offset
     }
+    Object.assign(p, best)
     occupied.push(p)
+    labelled.push(dotBox(p, active ? 15 : 10))
   }
   const positioned = new Map(beaconLocations.map((p) => [String(p.beam.node.id), p]))
   const arcHits: ArcHit[] = []
-  const lineLabels: { text: string; point: Point; color: string }[] = []
-  const transitWaypoints: { hop: RouteHop; point: Point; color: string; showLabel: boolean }[] = []
-  const ordered = view.hover
-    ? [
-        ...data.links.filter((link) => link.key !== view.hover),
-        ...data.links.filter((link) => link.key === view.hover),
-      ]
-    : data.links
-  for (const [index, link] of ordered.entries()) {
-    if (!link.sourceGeo || !link.targetGeo) continue
-    const sourceId = String(link.source.id)
-    const targetId = String(link.target.id)
-    const focused = !view.focus || view.focus === sourceId || view.focus === targetId
-    const hovered = view.hover === link.key
-    if (!focused && !hovered) continue
-    const from = positioned.get(sourceId) ?? geoPoint(link.sourceGeo)
-    const to = positioned.get(targetId) ?? geoPoint(link.targetGeo)
-    const trace = flat ? data.routes?.get(link.key) : undefined
-    const hasDetour = Boolean(flat && trace && trace.hops.length > 2)
-    // 3D modes ALWAYS render clean direct great-circle arcs; 2D mode enables city-level detour routing!
+  const arcs = routes.map((route) => {
+    const { link, source, target, sourceId, targetId, trace } = route
+    const start = geoPoint(source), end = geoPoint(target)
+    const from = positioned.get(sourceId) ?? start
+    const to = positioned.get(targetId) ?? end
+    const detour = flat && trace && trace.hops.length > 2
     const points = flat
-      ? hasDetour && trace
-        ? flatDetourPath(from, to, trace.hops, flatPoint, cx, flatScale * 360)
-        : flatArc(from, to, cx, flatScale * 360)
-      : arcVectors(link.sourceGeo, link.targetGeo).map((vector) => {
+      ? detour
+        ? flatDetourPath(from, to, trace.hops, flatPoint, cx, span)
+        : flatArc(from, to, cx, span)
+      : arcVectors(source, target).map((vector, index, vectors) => {
           const p = project(vector)
-          return p.z >= 0 || Math.hypot(p.x - cx, p.y - cy) > radius + 1 ? p : null
+          if (p.z < 0 && Math.hypot(p.x - cx, p.y - cy) <= radius + 1) return null
+          const t = index / (vectors.length - 1)
+          p.x += (from.x - start.x) * (1 - t) + (to.x - end.x) * t
+          p.y += (from.y - start.y) * (1 - t) + (to.y - end.y) * t
+          return p
         })
-    if (flat && !points.length) continue
-    if (!flat) {
-      const start = geoPoint(link.sourceGeo),
-        end = geoPoint(link.targetGeo)
-      points.forEach((p, i) => {
-        if (!p) return
-        const t = i / (points.length - 1)
-        p.x += (from.x - start.x) * (1 - t) + (to.x - end.x) * t
-        p.y += (from.y - start.y) * (1 - t) + (to.y - end.y) * t
-      })
-    }
     arcHits.push({ points, link })
-    const tone = latencyColor(link.probe.latest, link.probe.loss)
-    const color = (light ? darkTones : tones)[tone]
-    const arcAlpha = hovered ? 1 : view.hover ? 0.24 : view.detailed ? 0.94 : 0.86
-    const arcWidth = hovered ? 3.2 : hasDetour ? 2.1 : 1.9
+    return { ...route, points, detour }
+  })
+
+  // Reserve every marker before placing text, then lay out labels in priority order.
+  ctx.font = waypointFont
+  const waypointTags = waypoints.flatMap(({ hop, point }) => {
+    const text = `${hop.city} ${Math.round(hop.rtt)}ms`
+    const width = Math.ceil(ctx.measureText(text).width) + 10
+    const box = placeLabel({ width, height: 16 }, waypointCandidates(point, width, 16), safe, labelled)
+    return box ? [{ text, point, box }] : []
+  })
+
+  const popTags = beaconLocations.flatMap((p) => {
+    const active = view.focus === String(p.beam.node.id)
+    const asn = active && view.showAsn ? p.beam.asn : ''
+    const height = asn ? 29 : 18
+    ctx.font = popFont
+    const city = p.beam.geo.city.split(',')[0].trim()
+    const texts = zoom >= 1.55 && city && city !== 'Custom' ? [`${p.beam.pop} · ${city}`, p.beam.pop] : [p.beam.pop]
+    for (const text of texts) {
+      const width = Math.ceil(Math.max(ctx.measureText(text).width, ctx.measureText(asn).width)) + 14
+      if (text !== p.beam.pop && width > Math.min(165, safe.width * 0.48)) continue
+      const box = placeLabel({ width, height }, popCandidates(p, width, height, p.x >= cx), safe, labelled)
+      if (!box) continue
+      p.label = box
+      return [{ point: p, text, box, asn, active }]
+    }
+    return []
+  })
+
+  ctx.font = pillFont
+  const pills: { text: string; box: LabelBox; color: string }[] = []
+  for (const { link, points, hovered, focused, color } of arcs) {
+    if (view.hover ? !hovered : pills.length >= (view.detailed ? 5 : 7)) continue
+    const visible = points.flatMap((point, index) => {
+      if (!point || !bounds(point, 4)) return []
+      const previous = points[index - 1] ?? point, next = points[index + 1] ?? point
+      const dx = next.x - previous.x, dy = next.y - previous.y
+      const length = Math.hypot(dx, dy)
+      return [{ point, normal: length ? { x: -dy / length, y: dx / length } : { x: 0, y: 1 } }]
+    })
+    const latency = latencyText(link.probe.latest)
+    const asns = view.showAsn && (hovered || focused) && link.sourceAsn && link.targetAsn
+      ? `${link.sourceAsn}${link.reverse ? '⇄' : '→'}${link.targetAsn} · ${latency}`
+      : undefined
+    const offsets = [0, -18, 18, -32, 32]
+    for (const text of asns ? [asns, latency] : [latency]) {
+      const width = Math.ceil(ctx.measureText(text).width) + 14
+      if (asns === text && width > Math.min(180, safe.width * 0.48)) continue
+      const candidates = arcLabelCandidates(visible, width, 20, offsets)
+      if (text === latency && (hovered || focused)) {
+        candidates.push(...arcLabelCandidates(visible, width, 20, [-48, 48, -66, 66]))
+      }
+      const box = placeLabel({ width, height: 20 }, candidates, safe, labelled)
+      if (!box) continue
+      pills.push({ text, box, color })
+      break
+    }
+  }
+
+  ctx.font = cityFont
+  const cities = zoom < 1.35 ? [] : worldCities.flatMap(([name, lat, lng]) => {
+    const point = screenPoint(lat, lng)
+    const dot = dotBox(point, 2.5)
+    if (point.z <= 0.04 || !bounds(point, 5) || !clearSpace(dot, labelled)) return []
+    const width = Math.ceil(ctx.measureText(name).width) + 3
+    const height = 13
+    // Keep the name next to its dot even at the edges.
+    const candidates = [
+      { x: point.x + 6, y: point.y - height / 2 },
+      { x: point.x - width - 6, y: point.y - height / 2 },
+    ].filter(({ x, y }) =>
+      x >= safe.x && x + width <= safe.x + safe.width && y >= safe.y && y + height <= safe.y + safe.height,
+    )
+    const box = placeLabel({ width, height }, candidates, safe, labelled)
+    if (!box) return []
+    labelled.push(dot)
+    return [{ name, point, box }]
+  })
+
+  ctx.clearRect(0, 0, width, height)
+  drawEarth(ctx, view, cx, cy, radius, sinLon, cosLon, sinLat, cosLat, data.texture)
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.font = cityFont
+  ctx.lineWidth = 2
+  ctx.strokeStyle = light ? '#f0f8fcc0' : '#08131fc0'
+  ctx.fillStyle = light ? '#294957' : '#bed7e1'
+  for (const { name, point, box } of cities) {
+    disc(ctx, point.x, point.y, 1.8)
+    ctx.strokeText(name, box.x + 1, point.y)
+    ctx.fillText(name, box.x + 1, point.y)
+  }
+
+  for (const [index, { link, points, hovered, tone, color, detour }] of arcs.entries()) {
+    const alpha = hovered ? 1 : view.hover ? 0.24 : view.detailed ? 0.94 : 0.86
+    const arcWidth = hovered ? 3.2 : detour ? 2.1 : 1.9
     if (tone === 'red') ctx.setLineDash([4, 4])
-    // High-contrast backing halo so routes stay razor-sharp over bright land or ocean
     ctx.strokeStyle = light ? '#ffffffd8' : '#040d1acc'
-    ctx.globalAlpha = arcAlpha * 0.72
-    ctx.lineWidth = arcWidth + 2.0
+    ctx.globalAlpha = alpha * 0.72
+    ctx.lineWidth = arcWidth + 2
     stroke(ctx, points)
     ctx.strokeStyle = color
-    ctx.fillStyle = color
-    ctx.globalAlpha = arcAlpha
+    ctx.globalAlpha = alpha
     ctx.lineWidth = arcWidth
     if (hovered) {
       ctx.shadowColor = color
@@ -439,108 +639,63 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     stroke(ctx, points)
     ctx.shadowBlur = 0
     ctx.setLineDash([])
-    if (hasDetour && trace && (!view.hover || hovered)) {
-      for (const hop of trace.hops) {
-        if (hop.isEndpoint) continue
-        const wp = flatPoint(hop.lat, hop.lng)
-        if (!bounds(wp, 10)) continue
-        transitWaypoints.push({ hop, point: wp, color, showLabel: hovered || Boolean(view.focus) })
-      }
-    }
+    if (link.probe.latest === null) continue
     const step = Math.floor(((timePhase * 0.19 + index * 0.173) % 1) * points.length)
-    const tip = points[step]
-    if (tip && link.probe.latest !== null) {
-      ctx.globalAlpha = view.hover && !hovered ? 0.3 : 1
-      ctx.fillStyle = light ? '#ffffff' : '#040d1a'
-      disc(ctx, tip.x, tip.y, hovered ? 4.8 : 3.5)
+    const packets = [points[step], hovered && link.reverse?.latest != null ? points[points.length - 1 - step] : null]
+    ctx.globalAlpha = view.hover && !hovered ? 0.3 : 1
+    for (const packet of packets) {
+      if (!packet) continue
+      ctx.fillStyle = contrast
+      disc(ctx, packet.x, packet.y, hovered ? 4.8 : 3.5)
       ctx.fillStyle = color
-      disc(ctx, tip.x, tip.y, hovered ? 3.4 : 2.3)
-      if (hovered && link.reverse?.latest != null) {
-        const returning = points[points.length - 1 - step]
-        if (returning) {
-          ctx.fillStyle = light ? '#ffffff' : '#040d1a'
-          disc(ctx, returning.x, returning.y, 4.8)
-          ctx.fillStyle = color
-          disc(ctx, returning.x, returning.y, 3.4)
-        }
-      }
-    }
-    const visiblePoints = points.filter((p): p is Point => p !== null && bounds(p, 12))
-    const middle = visiblePoints[Math.floor(visiblePoints.length / 2)]
-    if (middle && (!view.hover || hovered)) {
-      const peer = link.reverse ? '⇄' : '→'
-      const detourSuffix = hasDetour && trace && hovered ? ` · 经${trace.hops.length - 2}城` : ''
-      lineLabels.push({
-        text:
-          view.showAsn && (view.detailed || hovered)
-            ? `${link.sourceAsn || 'ASN 未知'} ${peer} ${link.targetAsn || 'ASN 未知'} · ${latencyText(link.probe.latest)}${detourSuffix}`
-            : latencyText(link.probe.latest),
-        point: middle,
-        color,
-      })
+      disc(ctx, packet.x, packet.y, hovered ? 3.4 : 2.3)
     }
   }
-  if (transitWaypoints.length) {
-    const seenCities = new Set<string>()
-    ctx.font = '600 10px "Inter Variable", "PingFang SC", sans-serif'
-    ctx.textAlign = 'center'
-    for (const { hop, point, color, showLabel } of transitWaypoints) {
-      if (seenCities.has(hop.city)) continue
-      seenCities.add(hop.city)
-      const wx = Math.round(point.x)
-      const wy = Math.round(point.y)
-      ctx.globalAlpha = 1
-      ctx.fillStyle = light ? '#f8fafc' : '#0b1220'
-      ctx.strokeStyle = color
-      ctx.lineWidth = 1.6
-      ctx.beginPath()
-      ctx.arc(wx, wy, 3.6, 0, tau)
-      ctx.fill()
-      ctx.stroke()
-      if (showLabel) {
-        const tag = `${hop.city} ${Math.round(hop.rtt)}ms`
-        const tw = ctx.measureText(tag).width + 10
-        const tx = Math.round(Math.max(tw / 2 + 4, Math.min(width - tw / 2 - 4, wx)))
-        const ty = Math.round(wy - 14)
-        ctx.fillStyle = light ? '#fffffffa' : '#0c1524f5'
-        ctx.strokeStyle = light ? '#64748b80' : '#7dd3fc66'
-        ctx.lineWidth = 0.8
-        ctx.beginPath()
-        ctx.roundRect(tx - tw / 2, ty - 8, tw, 16, 5)
-        ctx.fill()
-        ctx.stroke()
-        ctx.fillStyle = light ? '#0f172a' : '#f1f5f9'
-        ctx.fillText(tag, tx, ty + 3)
-      }
-    }
+
+  // Draw leaders below the markers and tags, so they never strike through text.
+  ctx.globalAlpha = 0.7
+  ctx.strokeStyle = light ? '#334155' : '#94a3b8'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  for (const { point, box } of [...waypointTags, ...popTags]) {
+    ctx.moveTo(point.x, point.y)
+    ctx.lineTo(
+      Math.max(box.x, Math.min(point.x, box.x + box.width)),
+      Math.max(box.y, Math.min(point.y, box.y + box.height)),
+    )
   }
+  ctx.stroke()
+
   ctx.globalAlpha = 1
-  const topSafe = width <= 560 ? 96 : 54
-  const bottomSafe = 46
-  const labelled: { x: number; y: number; width: number }[] = []
-  for (const [index, position] of beaconLocations.entries()) {
-    const { x, y, beam } = position
+  for (const { point, color } of waypoints) {
+    ctx.fillStyle = contrast
+    disc(ctx, point.x, point.y, waypointRadius)
+    ctx.fillStyle = color
+    disc(ctx, point.x, point.y, 3.5)
+    ctx.fillStyle = '#ffffff'
+    disc(ctx, point.x, point.y, 1.6)
+  }
+  ctx.font = waypointFont
+  for (const { text, box } of waypointTags) {
+    drawTag(ctx, box, tagFill, tagBorder)
+    ctx.fillStyle = tagInk
+    ctx.fillText(text, box.x + 5, box.y + box.height / 2)
+  }
+
+  for (const [index, { x, y, beam }] of beaconLocations.entries()) {
     const active = view.focus === String(beam.node.id)
-    const color = active
-      ? '#38e0ff'
-      : beam.node.online
-        ? light
-          ? '#047857'
-          : '#22f3a8'
-        : light
-          ? '#be123c'
-          : '#ff5a79'
-    // High-contrast beacon: outer glow + dark/light contrast ring + bright core + specular center
+    const color = active ? '#38e0ff' : beam.node.online
+      ? light ? '#047857' : '#22f3a8'
+      : light ? '#be123c' : '#ff5a79'
     ctx.fillStyle = color
     ctx.globalAlpha = active ? 0.36 : 0.28
     disc(ctx, x, y, active ? 15 : 10)
     ctx.globalAlpha = 1
-    ctx.fillStyle = light ? '#ffffff' : '#040d1a'
+    ctx.fillStyle = contrast
     disc(ctx, x, y, active ? 7.2 : 5.4)
     ctx.fillStyle = color
     disc(ctx, x, y, active ? 5.2 : 3.8)
     ctx.fillStyle = '#ffffff'
-    ctx.globalAlpha = 0.9
     disc(ctx, x, y, active ? 2.0 : 1.35)
     ctx.strokeStyle = color
     ctx.globalAlpha = active ? 0.85 : 0.65
@@ -550,89 +705,31 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     ctx.stroke()
     if (motion && (nebula || active)) {
       const phase = (timePhase * 0.65 + index * 0.2) % 1
-      ctx.globalAlpha = (1 - phase) * 0.65
+      ctx.globalAlpha = (1 - phase) * 0.55
       ctx.beginPath()
-      ctx.arc(x, y, 8 + 14 * phase, 0, tau)
+      ctx.arc(x, y, (active ? 11 : 7.5) + (active ? 4 : 2.5) * phase, 0, tau)
       ctx.stroke()
-    }
-    if (!bounds(position, 7)) continue
-    const right = x >= cx
-    const asn = active && view.showAsn && beam.asn
-    const boxH = asn ? 26 : 18
-    ctx.font = '600 11px "JetBrains Mono Variable", "Inter Variable", sans-serif'
-    const labelWidth =
-      Math.max(Math.min(125, ctx.measureText(beam.pop).width), asn ? ctx.measureText(asn).width : 0) + 14
-    const labelX = Math.round(Math.max(6, Math.min(width - labelWidth - 6, right ? x + 18 : x - 18 - labelWidth)))
-    const labelY = [0, 29, -29, 58, -58, 87, -87]
-      .map((dy) => Math.round(y + dy - 12))
-      .find(
-        (top) =>
-          top >= topSafe &&
-          top <= height - bottomSafe - boxH &&
-          !beaconLocations.some(
-            (p) =>
-              p.x > labelX - 7 && p.x < labelX + labelWidth + 7 && p.y > top - 7 && p.y < top + (asn ? 33 : 25),
-          ) &&
-          !labelled.some(
-            (box) =>
-              Math.abs(box.y - top) < 27 && labelX < box.x + box.width + 2 && labelX + labelWidth + 2 > box.x,
-          ),
-      )
-    if (labelY === undefined) continue
-    position.label = { x: labelX, y: labelY, width: labelWidth, height: boxH }
-    labelled.push(position.label)
-    ctx.globalAlpha = 0.8
-    ctx.strokeStyle = light ? '#334155' : '#94a3b8'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(right ? labelX : labelX + labelWidth, labelY + 10)
-    ctx.stroke()
-    ctx.globalAlpha = 1
-    ctx.fillStyle = light ? '#fffffff8' : '#081120f5'
-    ctx.strokeStyle = active ? color : light ? '#64748b80' : '#7dd3fc55'
-    ctx.lineWidth = active ? 1.2 : 0.85
-    ctx.beginPath()
-    ctx.roundRect(labelX, labelY, labelWidth, boxH, 5)
-    ctx.fill()
-    ctx.stroke()
-    ctx.textAlign = 'left'
-    ctx.fillStyle = light ? '#0f172a' : '#f8fafc'
-    ctx.fillText(beam.pop, labelX + 7, labelY + 13, 125)
-    if (asn) {
-      ctx.font = '600 9.5px "JetBrains Mono Variable", monospace'
-      ctx.fillStyle = light ? '#334155' : '#cbd5e1'
-      ctx.fillText(asn, labelX + 7, labelY + 23)
     }
   }
   ctx.globalAlpha = 1
-  ctx.font = '600 10.5px "JetBrains Mono Variable", "Inter Variable", monospace'
-  ctx.textAlign = 'center'
-  let pillCount = 0
-  for (const { text, point, color } of lineLabels) {
-    const half = Math.ceil(ctx.measureText(text).width / 2 + 8)
-    const x = Math.round(Math.min(width - half - 6, Math.max(half + 6, point.x)))
-    const py = Math.round(Math.max(topSafe + 12, Math.min(height - bottomSafe - 12, point.y)))
-    if (
-      !view.hover &&
-      (pillCount >= (view.detailed ? 5 : 7) ||
-        labelled.some(
-          (box) => Math.abs(box.y + 10 - py) < 24 && x + half + 4 > box.x && x - half - 4 < box.x + box.width,
-        ))
-    )
-      continue
-    labelled.push({ x: x - half, y: py - 10, width: half * 2 })
-    pillCount++
-    ctx.fillStyle = light ? '#fffffff8' : '#07101ef8'
-    ctx.strokeStyle = color
-    ctx.lineWidth = 1.1
-    ctx.beginPath()
-    ctx.roundRect(x - half, py - 10, half * 2, 20, 8)
-    ctx.fill()
-    ctx.stroke()
-    ctx.fillStyle = color
-    ctx.fillText(text, x, py + 4)
+  for (const { text, box, asn, active } of popTags) {
+    drawTag(ctx, box, tagFill, active ? '#38e0ff' : tagBorder)
+    ctx.font = popFont
+    ctx.fillStyle = tagInk
+    ctx.fillText(text, box.x + 7, box.y + 9)
+    if (asn) {
+      ctx.font = '600 9.5px "JetBrains Mono Variable", monospace'
+      ctx.fillStyle = light ? '#334155' : '#cbd5e1'
+      ctx.fillText(asn, box.x + 7, box.y + 21)
+    }
   }
+  ctx.font = pillFont
+  for (const { text, box, color } of pills) {
+    drawTag(ctx, box, tagFill, color, 8)
+    ctx.fillStyle = color
+    ctx.fillText(text, box.x + 7, box.y + box.height / 2)
+  }
+  ctx.textBaseline = 'alphabetic'
 
   return { beacons: beaconLocations, arcs: arcHits }
 }
@@ -657,11 +754,13 @@ function flatDetourPath(
   return result
 }
 
-function flatArc(from: Point, to: Point, center: number, span: number, steps = 36, curvature = 0.29) {
+function flatArc(from: Point, to: Point, center: number, span: number, minSteps = 36, curvature = 0.29) {
   const dx = to.x - from.x
   const wrap = Math.abs(dx) > span / 2
   const unwrapped = wrap ? dx - Math.sign(dx) * span : dx
-  const bend = Math.min(87, Math.hypot(unwrapped, to.y - from.y) * curvature + 6)
+  const distance = Math.hypot(unwrapped, to.y - from.y)
+  const steps = Math.max(minSteps, Math.ceil(distance / 14))
+  const bend = Math.min(87, distance * curvature + 6)
   const points: (Point | null)[] = []
   for (let i = 0; i <= steps; i++) {
     const t = i / steps

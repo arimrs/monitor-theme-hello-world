@@ -17,6 +17,9 @@ const locations = [
   ['Orchid Relay', 'US', 'San Jose', 37.34, -121.89],
   ['Juniper Relay', 'SG', 'Singapore', 1.35, 103.82],
   ['Marble Relay', 'HK', 'Hong Kong', 22.32, 114.17],
+  ['Beacon Relay', 'US', 'Los Angeles', 34.05, -118.24],
+  ['Lumen Relay', 'US', 'New York', 40.71, -74.01],
+  ['Harbor Relay', 'US', 'Newark', 40.74, -74.17],
   ['Cinder Relay', 'DE', 'Frankfurt', 50.11, 8.68],
 ]
 const GiB = 1024 ** 3
@@ -43,10 +46,22 @@ const nodes = locations.map(([name, country], index) => ({
 const meta = Object.fromEntries(locations.map(([, , city, lat, lng], index) =>
   [nodes[index].id, { city, lat, lng, asn: 'AS' + (64512 + index), asnOrg: 'Fictional Transit' }],
 ))
-let site = { themeMode: 'dark', nodeMetaJson: JSON.stringify(meta), exchangeRatesJson: '{"USD":7.15}' }
+const routeHops = [
+  ['San Jose', 37.34, -121.89, 0],
+  ['Seattle', 47.61, -122.33, 21],
+  ['Chicago', 41.88, -87.63, 133],
+  ['New York', 40.71, -74.01, 206],
+  ['Newark', 40.74, -74.17, 230],
+].map(([city, lat, lng, rtt]) => ({ city, country: 'US', lat, lng, rtt }))
+let site = {
+  themeMode: 'dark', nodeMetaJson: JSON.stringify(meta), exchangeRatesJson: '{"USD":7.15}',
+  routeHopsJson: JSON.stringify({ '10-15': routeHops }),
+}
 const routeRtt = [
-  [0, 237, 149, 194, 208, 12], [236, 0, 111, 66, 52, 228], [150, 113, 0, 174, 155, 161],
-  [193, 65, 172, 0, 28, 187], [211, 54, 153, 29, 0, 198],
+  [0, 237, 149, 194, 208, 154, 91, 94, 12], [236, 0, 111, 66, 52, 108, 189, 196, 228],
+  [150, 113, 0, 174, 155, 8, 72, 230, 161], [193, 65, 172, 0, 28, 180, 218, 222, 187],
+  [211, 54, 153, 29, 0, 158, 204, 211, 198], [153, 108, 8, 179, 154, 0, 78, 75, 160],
+  [92, 188, 74, 220, 203, 76, 0, 4, 93], [94, 192, 226, 221, 211, 75, 4, 0, 92],
 ]
 const probes = Object.fromEntries([
   ['101', 'CT · Example Backbone'], ['102', 'CU · Example Backbone'], ['103', 'CM · Example Backbone'],
@@ -114,6 +129,7 @@ async function fixture({ admin = false, touch = false } = {}) {
     viewport: touch ? mobile : desktop, deviceScaleFactor: 1, reducedMotion: 'no-preference',
     hasTouch: touch, isMobile: touch, permissions: ['clipboard-read', 'clipboard-write'],
   })
+  await context.addInitScript(readGlobeRefs)
   await context.routeWebSocket('**/api/ws*', (ws) => ws.send(JSON.stringify({ nodes })))
   await context.route('**/*', async (route) => {
     const request = route.request()
@@ -152,19 +168,35 @@ async function fixture({ admin = false, touch = false } = {}) {
       sample.tick = time
       callback(time)
     })
-    const { arc, clearRect } = CanvasRenderingContext2D.prototype
+    const { arc, clearRect, roundRect, fillText } = CanvasRenderingContext2D.prototype
     CanvasRenderingContext2D.prototype.clearRect = function (...args) {
-      if (this.canvas.matches('.globe canvas')) sample.frame++
+      if (this.canvas.matches('.globe canvas')) {
+        sample.frame++
+        sample.labels = []
+        sample.dots = []
+        sample.texts = []
+      }
       return clearRect.apply(this, args)
     }
     CanvasRenderingContext2D.prototype.arc = function (...args) {
       const [x, y, radius, start, end] = args
       if (!this.canvas.isConnected && radius > 30 && start === 0 && end === Math.PI * 2) sample.radius = radius
-      if (radius === 2.7 && this.canvas.matches('.globe canvas') && sample.frames.at(-1)?.frame !== sample.frame) {
-        sample.frames.push({ x, y, time: sample.tick, frame: sample.frame, radius: sample.radius })
-        if (sample.frames.length > 300) sample.frames.shift()
+      if (this.canvas.matches('.globe canvas')) {
+        if ([1.6, 1.8, 10, 15].includes(radius)) sample.dots.push({ x, y, radius })
+        if ((radius === 1.35 || radius === 2) && sample.frames.at(-1)?.frame !== sample.frame) {
+          sample.frames.push({ x, y, time: sample.tick, frame: sample.frame, radius: sample.radius })
+          if (sample.frames.length > 300) sample.frames.shift()
+        }
       }
       return arc.apply(this, args)
+    }
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, width, height, ...args) {
+      if (this.canvas.matches('.globe canvas')) sample.labels.push({ x, y, width, height })
+      return roundRect.call(this, x, y, width, height, ...args)
+    }
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (this.canvas.matches('.globe canvas')) sample.texts.push({ text, font: this.font })
+      return fillText.call(this, text, ...args)
     }
   }, { guest: !admin })
   const page = await context.newPage()
@@ -200,28 +232,32 @@ const sample = (page) => page.evaluate(() => window.globeSample.frames.at(-1))
 const waitForRadius = (page, radius) =>
   page.waitForFunction((minimum) => window.globeSample.radius > minimum, radius)
 
+function readGlobeRefs() {
+  // Read the mounted component's actual refs without adding instrumentation to either build.
+  window.globeRefs = () => {
+    const canvas = document.querySelector('.globe canvas')
+    const key = canvas && Object.keys(canvas).find((name) => name.startsWith('__reactFiber$'))
+    let current = key && canvas[key]
+    let camera, hits
+    while (current) {
+      for (let hook = current.memoizedState; hook; hook = hook.next) {
+        const ref = hook.memoizedState?.current
+        if (ref && typeof ref === 'object') {
+          if (!camera && ['lon', 'lat', 'zoom'].every((key) => Object.hasOwn(ref, key))) camera = ref
+          if (Array.isArray(ref.arcs) && Array.isArray(ref.beacons)) hits = ref
+        }
+      }
+      if (camera && hits) return { camera, hits }
+      current = current.return
+    }
+    return { camera, hits }
+  }
+}
+
 async function demoPage(reducedMotion, deviceScaleFactor = 1) {
   const context = await browser.newContext({ viewport: desktop, deviceScaleFactor, reducedMotion })
+  await context.addInitScript(readGlobeRefs)
   await context.addInitScript(() => {
-    // Read the mounted component's actual refs without adding instrumentation to either build.
-    window.globeRefs = () => {
-      const canvas = document.querySelector('.globe canvas')
-      const key = canvas && Object.keys(canvas).find((name) => name.startsWith('__reactFiber$'))
-      let current = key && canvas[key]
-      let camera, hits
-      while (current) {
-        for (let hook = current.memoizedState; hook; hook = hook.next) {
-          const ref = hook.memoizedState?.current
-          if (ref && typeof ref === 'object') {
-            if (!camera && ['lon', 'lat', 'zoom'].every((key) => Object.hasOwn(ref, key))) camera = ref
-            if (Array.isArray(ref.arcs) && Array.isArray(ref.beacons)) hits = ref
-          }
-        }
-        if (camera && hits) return { camera, hits }
-        current = current.return
-      }
-      return { camera, hits }
-    }
     window.globeFrames = []
     const { clearRect, putImageData } = CanvasRenderingContext2D.prototype
     CanvasRenderingContext2D.prototype.clearRect = function (...args) {
@@ -252,6 +288,149 @@ async function demoPage(reducedMotion, deviceScaleFactor = 1) {
 }
 
 const camera = (page) => page.evaluate(() => ({ ...window.globeRefs().camera }))
+async function checkDock(page, { mobile = false, pair = true } = {}) {
+  const selectors = ['.globe', pair ? '.pair-telemetry' : '.peering-card', '.stage-top', '.stage-foot']
+  const layout = await page.locator('.globe-stage').evaluate((stage, selectors) => {
+    const [globe, card, top, foot] = selectors.map((selector) => stage.querySelector(selector))
+    const mapBox = globe.getBoundingClientRect(), cardBox = card.getBoundingClientRect()
+    const canvas = globe.querySelector('canvas')
+    const hit = (x, y) => document.elementFromPoint(mapBox.left + x * mapBox.width, mapBox.top + y * mapBox.height)
+    return {
+      sibling: card.parentElement === stage && globe.nextElementSibling === card,
+      gap: cardBox.top - mapBox.bottom,
+      widthDelta: Math.abs(cardBox.width - mapBox.width),
+      cardHeight: cardBox.height,
+      stageTop: top.getBoundingClientRect().height,
+      footFits: foot.scrollWidth <= foot.clientWidth,
+      canvasExposed: [0.08, 0.5, 0.92].every((x) => [0.28, 0.5, 0.78].every((y) => hit(x, y) === canvas)),
+    }
+  }, selectors)
+  assert.ok(layout.sibling && layout.gap >= 0 && layout.widthDelta < 1 && layout.footFits && layout.canvasExposed, JSON.stringify(layout))
+  if (mobile) assert.ok(layout.stageTop <= 64, `Mobile controls stack to ${layout.stageTop}px`)
+  else if (pair) assert.ok(layout.cardHeight <= 185, `Desktop pair inspector is ${layout.cardHeight}px tall`)
+}
+
+function checkZoomedLabels({ labels, dots, texts }, mode) {
+  const waypoints = dots.filter(({ radius }) => radius === 1.6)
+  assert.equal(waypoints.length, 3, `${mode}: expected three transit dots`)
+  const captions = texts.map(({ text }) => text)
+  for (const name of ['Seattle 21ms', 'Chicago 133ms', 'New York 206ms', 'SJC', 'LAX', 'NYC', 'EWR']) {
+    assert.ok(captions.some((label) => label === name || label.startsWith(name + ' · ')), `${mode}: missing ${name}: ${captions}`)
+  }
+  assert.ok(texts.some(({ font }) => font.includes('9.5px "Inter Variable"')), `${mode}: no reference city labels`)
+  assert.equal(labels.filter(({ height }) => height === 20).length, 1, `${mode}: missing selected latency pill`)
+  const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  const markers = dots.map(({ x, y, radius }) => {
+    const r = radius === 1.6 ? 4.8 : radius
+    return { x: x - r, y: y - r, width: r * 2, height: r * 2 }
+  })
+  labels.forEach((box, index) => {
+    assert.ok(![...markers, ...labels.slice(index + 1)].some((other) => overlaps(box, other)),
+      `${mode}: overlapping canvas label at ${JSON.stringify(box)}`)
+  })
+}
+
+async function zoomedCaptures(page) {
+  for (const [mode, path] of [
+    ['2D 互联地图', 'desktop-2d-zoomed-route.png'],
+    ['3D 大气地球', 'desktop-3d-zoomed.png'],
+  ]) {
+    await page.getByRole('button', { name: mode }).click()
+    const zoom = page.getByRole('button', { name: '放大地球' })
+    for (let step = 0; step < 6; step++) await zoom.click()
+    await page.waitForFunction(() => Math.abs(window.globeRefs().camera.zoom - 1.16 ** 6) < 1e-9)
+    await page.getByLabel('定位节点').selectOption('10')
+    await page.waitForFunction(() => Math.abs(window.globeRefs().camera.lon + 121.89) < 1e-6)
+    const globe = page.locator('.globe canvas')
+    await globe.press('ArrowLeft')
+    await globe.press('ArrowLeft')
+    await page.waitForFunction(() => Math.abs(window.globeRefs().camera.lon + 101.89) < 1e-6)
+    await page.locator('.peering-card').getByRole('button', { name: /Harbor Relay/ }).click()
+    const inspector = page.getByLabel('点对点遥测')
+    await inspector.getByText(/绕路 \+/).waitFor()
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
+    await page.waitForFunction(() => {
+      const { arcs } = window.globeRefs().hits
+      return arcs.length === 1 && arcs[0].link.key === JSON.stringify(['10', '15'])
+    })
+    assert.ok((await camera(page)).zoom >= 2.2)
+    checkZoomedLabels(await page.evaluate(() => window.globeSample), mode)
+    await checkDock(page)
+    await capture(page, join(qa, path))
+    await inspector.getByRole('button', { name: '解除固定 (Esc)' }).click()
+    await page.getByRole('button', { name: '重置视角' }).click()
+  }
+}
+
+async function canvasClick(page, type, double = false) {
+  const canvas = page.locator('.globe canvas')
+  const point = await canvas.evaluate((canvas, type) => {
+    const box = canvas.getBoundingClientRect()
+    const { beacons, arcs } = window.globeRefs().hits
+    const candidates = type === 'beacon' ? beacons : type === 'arc'
+      ? arcs.flatMap(({ points }) => points.slice(4, -4))
+      : [0.26, 0.73].flatMap((x) => [0.3, 0.68, 0.8].map((y) => ({ x: x * box.width, y: y * box.height })))
+    return candidates.find((point) => {
+      if (!point) return false
+      const { x, y } = point
+      return document.elementFromPoint(box.x + x, box.y + y) === canvas &&
+        (type === 'beacon' || beacons.every((p) => {
+          const label = p.label
+          return Math.hypot(x - p.x, y - p.y) > 20 && (!label ||
+            x < label.x - 4 || x > label.x + label.width + 4 || y < label.y - 4 || y > label.y + label.height + 4)
+        })) && (type !== 'empty' || arcs.every(({ points }) =>
+          points.every((p) => !p || Math.hypot(x - p.x, y - p.y) > 30),
+        ))
+    }) ?? null
+  }, type)
+  assert.ok(point, `Expected a clickable ${type} location`)
+  await canvas[double ? 'dblclick' : 'click']({ position: { x: point.x, y: point.y } })
+}
+
+async function checkSelectionRotate(page) {
+  const rotate = page.getByRole('button', { name: '自动旋转' })
+  const waitForSpin = async () => page.waitForFunction((lon) => window.globeRefs().camera.lon !== lon, (await camera(page)).lon)
+  const expectPaused = async (selector) => {
+    await page.locator(selector).waitFor()
+    assert.equal(await rotate.getAttribute('title'), '自动旋转（选中节点时已暂停）')
+    const selected = await camera(page)
+    await delay(300)
+    assert.deepEqual(await camera(page), selected)
+    return selected
+  }
+  await rotate.click()
+  await waitForSpin()
+  await canvasClick(page, 'beacon')
+  const selected = await expectPaused('.pin-banner')
+  await page.locator('.globe canvas').scrollIntoViewIfNeeded()
+  await canvasClick(page, 'empty')
+  await page.locator('.peering-card').waitFor({ state: 'hidden' })
+  assert.equal((await camera(page)).zoom, selected.zoom)
+  assert.equal((await camera(page)).lat, selected.lat)
+  await waitForSpin()
+
+  await canvasClick(page, 'arc')
+  await expectPaused('.pair-telemetry')
+  await rotate.click()
+  await page.getByLabel('点对点遥测').waitFor({ state: 'hidden' })
+  await waitForSpin()
+
+  await rotate.click()
+  await page.getByLabel('定位节点').selectOption('8')
+  await page.locator('.pin-banner').waitFor()
+  await rotate.click()
+  await page.locator('.peering-card').waitFor({ state: 'hidden' })
+  await waitForSpin()
+  await rotate.click()
+  await page.getByRole('button', { name: '重置视角' }).click()
+  await page.waitForFunction(() => window.globeRefs().camera.zoom === 1)
+  await page.getByRole('button', { name: '放大地球' }).click()
+  await page.waitForFunction(() => window.globeRefs().camera.zoom === 1.16)
+  await canvasClick(page, 'empty', true)
+  await page.waitForFunction(() => window.globeRefs().camera.zoom === 1)
+  console.log('Chromium verified zero camera movement during node and link selection, resumed rotation on clear, and an empty-canvas double-click reset.')
+}
+
 async function checkRotate(page, mode, checkRelief = false) {
   const rotate = page.getByRole('button', { name: '自动旋转' })
   const stage = page.locator('.globe canvas')
@@ -381,6 +560,10 @@ try {
   const initial = initialView.radius
   await guest.mouse.move(box.x + initialView.x, box.y + initialView.y)
   await guest.locator('.globe-tooltip').getByText('Amsterdam, Netherlands', { exact: true }).waitFor()
+  assert.ok(await guest.locator('.globe-tooltip').evaluate((tooltip) => {
+    const map = tooltip.parentElement.getBoundingClientRect(), tip = tooltip.getBoundingClientRect()
+    return tip.left >= map.left && tip.right <= map.right && tip.top >= map.top && tip.bottom <= map.bottom
+  }))
   await checkWidth(guest)
   await guest.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   const scrollBeforeWheel = await guest.evaluate(() => scrollY)
@@ -391,12 +574,14 @@ try {
   assert.equal(await guest.evaluate(() => scrollY), scrollBeforeWheel)
   await guest.getByRole('button', { name: '重置视角' }).click()
   await guest.waitForFunction((original) => Math.abs(window.globeSample.radius - original) < 0.5, initial)
+  await checkSelectionRotate(guest)
   await guest.getByLabel('定位节点').selectOption('8')
   await guest.locator('.pin-banner').waitFor()
   await guest.getByRole('button', { name: '2D 互联地图' }).click()
   await guest.locator('.detour-pill').waitFor()
-  await guest.evaluate(() => scrollTo(0, 0))
+  await guest.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
   await capture(guest, 'docs/preview-2d.png')
+  await zoomedCaptures(guest)
 
   const { context: adminContext, page: admin } = await fixture({ admin: true })
   await openFleet(admin)
@@ -438,13 +623,17 @@ try {
   await touchGlobe.scrollIntoViewIfNeeded()
   const touchBox = await touchGlobe.boundingBox()
   await waitForRadius(phone, 40)
-  const touchInitial = (await sample(phone)).radius
+  const touchView = await sample(phone)
+  const touchInitial = touchView.radius
+  await phone.mouse.move(touchBox.x + touchView.x, touchBox.y + touchView.y)
+  await phone.locator('.globe-tooltip').waitFor()
   const cdp = await mobileContext.newCDPSession(phone)
   const x = Math.round(touchBox.x + touchBox.width / 2)
   const y = Math.round(touchBox.y + touchBox.height * 0.55)
   const finger = (id, clientX) => ({ x: clientX, y, id })
   const scrollBeforePinch = await phone.evaluate(() => scrollY)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger(1, x - 35), finger(2, x + 35)] })
+  await phone.locator('.globe-tooltip').waitFor({ state: 'hidden' })
   for (const offset of [40, 46, 52, 58]) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [finger(1, x - offset), finger(2, x + offset)] })
     await delay(18)
@@ -455,9 +644,19 @@ try {
   assert.equal(await phone.evaluate(() => scrollY), scrollBeforePinch)
   await phone.getByRole('button', { name: '重置视角' }).click()
   await phone.getByLabel('定位节点').selectOption('8')
+  await touchGlobe.scrollIntoViewIfNeeded()
+  await checkDock(phone, { mobile: true, pair: false })
   await phone.locator('.peering-card').getByRole('button', { name: /Kite Relay/ }).click()
   await phone.locator('.pair-locations').getByText(/Tokyo, Japan/).waitFor()
   await checkWidth(phone)
+  await phone.locator('.globe-stage').evaluate((stage) => {
+    const header = document.querySelector('.app-header').getBoundingClientRect()
+    scrollBy({ top: stage.getBoundingClientRect().top - header.bottom - 8, behavior: 'instant' })
+  })
+  await checkDock(phone, { mobile: true })
+  await capture(phone, join(qa, 'mobile-selected-pair.png'))
+  await phone.getByLabel('点对点遥测').getByRole('button', { name: '解除固定 (Esc)' }).click()
+  await phone.getByLabel('点对点遥测').waitFor({ state: 'hidden' })
   await phone.getByRole('button', { name: '表格视图' }).click()
   await phone.locator('.fleet-table .geo-label').first().waitFor()
   await checkWidth(phone)
