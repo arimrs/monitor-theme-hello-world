@@ -2,6 +2,7 @@ import manifest from '../../theme.json'
 import { fits, record, type Field } from './schema.mjs'
 import { api, requestJson, withTimeout } from './http'
 import { withHubLock } from './locks'
+import { validPort } from './protocol'
 import type { Config, Scalar } from './types'
 
 export { fits }
@@ -30,12 +31,14 @@ export function writeLocal(key: string, value: unknown) {
 
 export const billingControls = ['showFinanceBar', 'publicShowFinance', 'publicShowExpiry'] as const
 const localField = (key: string) => !billingControls.some((setting) => setting === key)
+const fitsConfig = (field: Field, value: unknown) =>
+  fits(field, value) && (field.key !== 'meshProbePort' || validPort(value))
 
 export function selectConfig(raw: unknown, source: 'site' | 'local' = 'site'): Partial<Config> {
   const saved = record(raw)
   return Object.fromEntries(
     fields
-      .filter((field) => (source === 'site' || localField(field.key)) && fits(field, saved[field.key]))
+      .filter((field) => (source === 'site' || localField(field.key)) && fitsConfig(field, saved[field.key]))
       .map((field) => [field.key, saved[field.key]]),
   )
 }
@@ -71,7 +74,7 @@ export function applyConfigPatch(raw: unknown, values: Partial<Config>, source: 
     if (source === 'local' && !localField(field.key)) continue
     if (!Object.hasOwn(patch, field.key)) continue
     const value = patch[field.key]
-    if (!fits(field, value)) throw new Error(`${field.label}的设置值无效`)
+    if (!fitsConfig(field, value)) throw new Error(`${field.label}的设置值无效`)
     if (value === field.default) delete next[field.key]
     else next[field.key] = value
   }

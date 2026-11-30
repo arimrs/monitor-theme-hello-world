@@ -30,7 +30,7 @@ import {
 } from 'lucide-react'
 import { useMonitor } from './lib/api'
 import { accentColors } from './lib/accents'
-import { runAdminAutoSync } from './lib/autoSync'
+import { meshSyncSignature, runAdminAutoSync } from './lib/autoSync'
 import {
   cacheSiteMode,
   defaults,
@@ -374,7 +374,8 @@ export function App() {
   const [refresh, setRefresh] = useState(0)
   const [syncing, setSyncing] = useState(0)
   const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' : undefined
-  const adminSyncSignatures = useRef(new Set<string>())
+  const syncedSignature = useRef<string | undefined>(undefined)
+  const activeSync = useRef<Promise<void> | undefined>(undefined)
   const siteConfig = useMemo(
     () => ({ ...(monitor.initial.site ?? monitor.initial.config), ...siteChange }),
     [monitor.initial, siteChange],
@@ -423,10 +424,14 @@ export function App() {
       ? '#0284c7'
       : accentColors[config.accentPreset] || accentColors.glacier
   const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
-  const siteMetaJson = siteChange.nodeMetaJson ?? monitor.initial.site?.nodeMetaJson
+  const syncMeta = useMemo(() => readMeta(siteConfig.nodeMetaJson), [siteConfig.nodeMetaJson])
+  const syncSettings = useRef(siteConfig)
+  useEffect(() => {
+    syncSettings.current = siteConfig
+  }, [siteConfig])
   const syncSignature =
-    admin && monitor.loaded && nodes.length
-      ? JSON.stringify([...new Set(nodes.map((node) => String(node.id)))].sort())
+    admin && monitor.loaded && monitor.initial.site && nodes.length
+      ? meshSyncSignature(nodes, siteConfig.meshProbePort, syncMeta)
       : undefined
   const acceptSitePatch = useCallback((patch: Partial<Config>) => {
     setSiteChange((current) => ({ ...current, ...patch }))
@@ -444,19 +449,40 @@ export function App() {
     })
   }, [])
   useEffect(() => {
-    if (!syncSignature || siteMetaJson === undefined || adminSyncSignatures.current.has(syncSignature)) return
-    adminSyncSignatures.current.add(syncSignature)
-    setSyncing((count) => count + 1)
-    void runAdminAutoSync(readMeta(siteMetaJson), 443)
-      .then((result) => {
-        if (result.configPatch) acceptSitePatch(result.configPatch)
-        if (result.meshCreated > 0 || result.meshApplied > 0) setRefresh((value) => value + 1)
-      })
-      .catch(() => {
-        /* Background sync leaves the dashboard usable if the Hub is unavailable. */
-      })
-      .finally(() => setSyncing((count) => count - 1))
-  }, [syncSignature, siteMetaJson, acceptSitePatch])
+    if (syncedSignature.current === syncSignature) return
+    syncedSignature.current = undefined
+    if (!syncSignature) return
+    let cancelled = false
+    let attempts = 0
+    let timer: ReturnType<typeof setTimeout>
+    const sync = async () => {
+      await activeSync.current
+      if (cancelled) return
+      attempts++
+      const { nodeMetaJson, meshProbePort, meshProbeMappingJson } = syncSettings.current
+      const retry = () => {
+        if (!cancelled && attempts < 3) timer = setTimeout(sync, attempts * 5_000)
+      }
+      setSyncing((count) => count + 1)
+      activeSync.current = runAdminAutoSync(readMeta(nodeMetaJson), meshProbePort, jsonObject(meshProbeMappingJson))
+        .then((result) => {
+          if (result.configPatch) acceptSitePatch(result.configPatch)
+          if (result.meshCreated > 0 || result.meshApplied > 0) setRefresh((value) => value + 1)
+          if (result.failures?.length) retry()
+          else if (!cancelled) syncedSignature.current = syncSignature
+        })
+        .catch(retry)
+        .finally(() => {
+          activeSync.current = undefined
+          setSyncing((count) => count - 1)
+        })
+    }
+    void sync()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [syncSignature, acceptSitePatch])
   const rates = useMemo(() => ratesFrom(config.exchangeRatesJson), [config.exchangeRatesJson])
   const { probes, error: meshError } = useMeshData(monitor.nodes, config.meshRefreshSec, refresh)
   const { links, geography } = useMemo(

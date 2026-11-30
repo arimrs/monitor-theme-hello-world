@@ -26,7 +26,8 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(defaults.accentPreset, 'glacier')
   assert.equal(defaults.auroraPreset, 'obsidian')
   assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
-  assert.equal(fields.length, 40)
+  assert.equal(fields.length, 41)
+  assert.equal(defaults.meshProbePort, 443)
   assert.equal(defaults.trafficLedgerJson, '{}')
   assert.equal(defaults.routeHopsJson, '{}')
   assert.equal(defaults.cardLatencyRulesText, '')
@@ -95,6 +96,8 @@ test('saved values are accepted only if types, ranges and select membership matc
     { showGlobe: false, footerText: '文字', routeHopsJson: '{"1->2":[]}' },
   )
   assert.deepEqual(selectConfig(null), {})
+  for (const meshProbePort of [0, 65536, 443.5, '443']) assert.deepEqual(selectConfig({ meshProbePort }), {})
+  assert.deepEqual(selectConfig({ meshProbePort: 65535 }), { meshProbePort: 65535 })
   assert.deepEqual(selectConfig({ glassBlur: 4, bgDim: 85, meshRefreshSec: 300 }), {
     glassBlur: 4,
     bgDim: 85,

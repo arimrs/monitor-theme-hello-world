@@ -2,6 +2,8 @@ import { record } from './schema.mjs'
 import type { History, Id, Metrics, Node, Ping } from './types'
 
 export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+export const validPort = (value: unknown): value is number =>
+  finite(value) && Number.isInteger(value) && value >= 1 && value <= 65535
 export const amount = (value: unknown) => (finite(value) && value >= 0 ? value : 0)
 export const str = (value: unknown) => (typeof value === 'string' ? value : '')
 export const isId = (value: unknown): value is Id =>

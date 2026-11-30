@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { BackhaulTable } from '../../components/BackhaulSection'
 import { meshPlan, type Task } from '../admin'
 import { backhaulRating, categoryFor, ipFamily, probeCategory, routeTag } from '../backhaul'
+import { cardLatencyRows } from '../cardLatency'
 import { cityRules, greatCircle, withPopCodes, nodeGeo, readMeta, unit } from '../geo'
 import {
   asnFor,
@@ -309,4 +313,30 @@ test('POP and provider ASN hints cover nine sample nodes, including co-located D
     rows.map((r) => r[3]),
   )
   assert.ok(located.every((x) => asnFor(x.node).inferred))
+})
+
+test('unlisted providers render international probes and keep inferred ASN empty', () => {
+  const au: Node = { id: 41, name: 'Orchid Compute Melbourne', country: 'AU', online: true, metrics: null }
+  const br: Node = { id: 42, name: 'Quartz Transit Sao Paulo', country: 'BR', online: true, metrics: null }
+  const fleet = [au, br]
+  assert.deepEqual(asnFor(au), { asn: '', org: '', inferred: false })
+  assert.deepEqual(asnFor(br, { asn: '64512', asnOrg: 'Quartz Transit' }), {
+    asn: 'AS64512', org: 'Quartz Transit', inferred: false,
+  })
+  const external = probe('Paris public TCP', '88', 125)
+  const mesh = probe('Sao Paulo private peer check', '89', 210)
+  const mapping = { '89': '42' }
+  const category = (reading: Probe) => categoryFor(reading, au, fleet, mapping)
+  assert.equal(category(external), 'international')
+  assert.equal(category(mesh), 'mesh')
+  assert.deepEqual(cardLatencyRows([], [mesh, external], category), [{ label: external.name, probe: external }])
+  const html = renderToStaticMarkup(createElement(BackhaulTable, {
+    nodes: fleet, peers: fleet, meta: {}, probes: new Map([['41', [external, mesh]]]), mappingText: JSON.stringify(mapping),
+  }))
+  assert.match(html, /Orchid Compute Melbourne/)
+  assert.match(html, /Quartz Transit Sao Paulo/)
+  assert.match(html, /Paris public TCP/)
+  assert.match(html, /125 ms/)
+  assert.match(html, /优良/)
+  assert.doesNotMatch(html, /Sao Paulo private peer check/)
 })

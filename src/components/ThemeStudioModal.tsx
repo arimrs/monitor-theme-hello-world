@@ -19,7 +19,7 @@ import { billingControls, fields } from '../lib/config'
 import { formatGeoLocation } from '../lib/geo'
 import { cycleLabels, currency } from '../lib/finance'
 import { readMeta } from '../lib/geo'
-import { finite, flag } from '../lib/protocol'
+import { finite, flag, validPort } from '../lib/protocol'
 import type { Carrier, Config, Node, NodeMeta } from '../lib/types'
 import { asnFor } from '../lib/mesh'
 import { imagePresets, mediaUrl } from './AmbientBackdrop'
@@ -38,6 +38,7 @@ const topology = [
   'showMeshArcs',
   'showAsnLabels',
   'meshRefreshSec',
+  'meshProbePort',
   'showMeshMatrix',
   'meshProbeMappingJson',
   'routeHopsJson',
@@ -110,7 +111,7 @@ function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { k
           >
             <span className="input-label">
               {field.label}
-              {field.type === 'number' && <b>{String(value)}</b>}
+              {field.type === 'number' && key !== 'meshProbePort' && <b>{String(value)}</b>}
               {field.type === 'boolean' && (
                 <input
                   type="checkbox"
@@ -131,10 +132,12 @@ function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { k
             )}
             {field.type === 'number' && (
               <input
-                type="range"
+                className={key === 'meshProbePort' ? 'control' : undefined}
+                type={key === 'meshProbePort' ? 'number' : 'range'}
                 min={field.min}
                 max={field.max}
-                value={Number(value)}
+                step={1}
+                value={key === 'meshProbePort' && !value ? '' : Number(value)}
                 onChange={(event) => set(Number(event.target.value))}
               />
             )}
@@ -364,6 +367,25 @@ function MetadataTable({
                 onChange={(e) => setText('asnOrg', e.target.value)}
               />
             </label>
+            {admin && (
+              <label className="setting">
+                <span className="input-label">互测端口</span>
+                <input
+                  className="control"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  step={1}
+                  value={value.meshPort ?? ''}
+                  placeholder={String(config.meshProbePort)}
+                  onChange={(event) => {
+                    const port = editNumber(event.target.value)
+                    if (port === undefined || validPort(port)) update({ meshPort: port })
+                  }}
+                />
+                <small>留空时使用默认互测端口。</small>
+              </label>
+            )}
             <label className="setting">
               <span className="input-label">城市</span>
               <input
@@ -508,23 +530,33 @@ function AdminTools({
   execute: (job: () => Promise<string>) => void
   busy: boolean
 }) {
-  const [port, setPort] = useState('443')
+  const [customPort, setPort] = useState<string>()
+  const port = customPort ?? String(config.meshProbePort)
+  const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
   const [preview, setPreview] = useState<ReturnType<typeof meshPlan>>()
   const handlePreview = (event: FormEvent) => {
     event.preventDefault()
     execute(async () => {
-      const next = meshPlan(await adminNodes(), await getTasks(), Number(port))
+      const next = meshPlan(await adminNodes(), await getTasks(), Number(port), meta)
       setPreview(next)
       return `预览已生成 · ${next.planned.length} 个目标`
     })
   }
+  const apply = (syncPorts = false) => execute(async () => {
+    const result = await provisionMesh(await adminNodes(), Number(port), meta, { syncPorts })
+    setPreview(undefined)
+    refreshMesh()
+    const summary = `已新建 ${result.created} 条，应用 ${result.applied} 项，跳过 ${result.skipped} 项。`
+    if (result.failures.length) throw new Error(`${summary}部分失败：${result.failures.join('；')}`)
+    return summary
+  })
   return (
     <div className="admin-tools">
       <Glass className="admin-tool">
         <h3>
           <Satellite size={17} /> VPS 互测任务
         </h3>
-        <p>由各节点使用 TCP 探针，每 60 秒检测其他节点。填写已开放且允许互测的服务端口。</p>
+        <p>节点通过 TCP 互测。如果探针超时，请检查防火墙和监听端口，试用已开放的 22 或 80，或在节点元数据中设置互测端口。</p>
         <form className="mesh-port" onSubmit={handlePreview}>
           <label>
             TCP 端口{' '}
@@ -533,6 +565,7 @@ function AdminTools({
               type="number"
               min="1"
               max="65535"
+              step="1"
               required
               value={port}
               onChange={(event) => {
@@ -545,14 +578,22 @@ function AdminTools({
             预览任务 <ArrowRight size={15} />
           </button>
         </form>
+        <div className="mesh-port">
+          <button className="primary" disabled={busy || !validPort(Number(port))} onClick={() => apply()}>
+            补齐缺失互测
+          </button>
+          <button className="control" disabled={busy || !validPort(Number(port))} onClick={() => apply(true)}>
+            校准互测目标端口/IP
+          </button>
+        </div>
         {preview && (
           <div className="task-preview">
             {!preview.planned.length && <p>当前没有待部署的任务。</p>}
             {preview.planned.map((item) => (
-              <div key={item.target}>
+              <div key={item.task?.id ?? item.name}>
                 <strong>{item.name}</strong>
                 <small>
-                  {item.target} · {item.task ? '复用' : '新建'} · 分配 {item.consumerIds.length} 台
+                  {item.target} · {item.needsUpdate ? '更新' : item.task ? '复用' : '新建'} · 分配 {item.consumerIds.length} 台
                 </small>
               </div>
             ))}
@@ -565,26 +606,6 @@ function AdminTools({
                   ))}
                 </ul>
               </details>
-            )}
-            {preview.planned.length > 0 && (
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  execute(async () => {
-                    const result = await provisionMesh(await adminNodes(), Number(port))
-                    setPreview(undefined)
-                    refreshMesh()
-                    if (result.failures.length)
-                      throw new Error(
-                        `已新建 ${result.created} 条，分配 ${result.applied} 项。部分失败：${result.failures.join('；')}`,
-                      )
-                    return `已新建 ${result.created} 条，分配 ${result.applied} 项，跳过 ${result.skipped} 项。首批探测写入后会显示实测链路。`
-                  })
-                }
-              >
-                补齐缺失互测
-              </button>
             )}
           </div>
         )}

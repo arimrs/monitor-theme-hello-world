@@ -81,6 +81,7 @@ export function probeSummaries(history: History): Probe[] {
 
 const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const managedMeshName = /^\[?mesh\]?\s+dst:(\d+)$/i
 export function matchMeshNode(
   probe: Pick<Probe, 'id' | 'name'>,
   source: Node,
@@ -95,6 +96,7 @@ export function matchMeshNode(
   }
   const name = normalize(probe.name)
   const destination =
+    managedMeshName.exec(name) ??
     /^\s*\[mesh\]\s*(?:dst|node|id|to)\s*[:=#-]?\s*(\d+)\b/i.exec(name) ??
     /^\s*(?:mesh\s*[-:_ ]?\s*)?(?:dst|target|node)\s*[:=#-]\s*(\d+)\b/i.exec(name)
   if (destination) {

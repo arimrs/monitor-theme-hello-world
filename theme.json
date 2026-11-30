@@ -2,7 +2,7 @@
   "name": "Hello World · 液态光栅地球",
   "short": "hello-world",
   "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -310,6 +310,15 @@
       "help": "两次批量刷新之间的秒数。",
       "min": 30,
       "max": 300
+    },
+    {
+      "key": "meshProbePort",
+      "type": "number",
+      "default": 443,
+      "label": "默认互测端口",
+      "help": "请选择节点已开放的 TCP 端口，例如 443 / 80 / 22。节点元数据中的互测端口可覆盖此默认值。",
+      "min": 1,
+      "max": 65535
     },
     {
       "key": "meshProbeMappingJson",

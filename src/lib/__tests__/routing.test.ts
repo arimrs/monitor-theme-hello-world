@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { lookupCity } from '../geo'
 import type { MeshLink } from '../mesh'
 import {
   buildRouteMap,
@@ -126,4 +127,29 @@ test('valid measured hops override inference and take priority over legacy direc
     buildRouteMap([main], {}, JSON.stringify({ '1-2': measured })).get(main.key)?.source,
     'measured',
   )
+})
+
+test('global inferred corridors traverse the South Pacific, South Atlantic and Indian Ocean', () => {
+  const examples = [
+    ['US', 'Los Angeles', 'NZ', 'Auckland', 165, ['Sydney']],
+    ['BR', 'Sao Paulo', 'FR', 'Paris', 150, ['Miami', 'New York']],
+    ['FR', 'Paris', 'IN', 'Delhi', 125, ['Marseille', 'Dubai', 'Mumbai']],
+    ['TR', 'Istanbul', 'IN', 'Chennai', 115, ['Dubai', 'Mumbai']],
+    ['AU', 'Melbourne', 'IN', 'Chennai', 145, ['Sydney', 'Perth', 'Singapore', 'Mumbai']],
+  ] as const
+  for (const [from, origin, to, destination, rtt, expected] of examples) {
+    const a = node(5, 'Quartz Transit', from)
+    const b = node(6, 'Orchid Compute', to)
+    const sourceGeo = lookupCity(origin)!
+    const targetGeo = lookupCity(destination)!
+    const forward = computeRouteTrace(link(a, b, sourceGeo, targetGeo, rtt), [], {}, {})!
+    const reverse = computeRouteTrace(link(b, a, targetGeo, sourceGeo, rtt), [], {}, {})!
+    const mids = forward.hops.filter(({ isEndpoint }) => !isEndpoint)
+    assert.ok(forward.status === 'cable' || forward.status === 'detour', `${origin} → ${destination}`)
+    assert.ok(expected.every((city) => mids.some((hop) => hop.city === city)), forward.corridorName)
+    assert.deepEqual(reverse.hops.map(({ city }) => city), forward.hops.map(({ city }) => city).reverse())
+    assert.ok(forward.hops.every(({ city, ixp }) => city && ixp && !/\p{Script=Han}/u.test(`${city} ${ixp}`)))
+    const dubai = mids.find(({ city }) => city === 'Dubai')
+    if (dubai) assert.equal(dubai.ixp, 'Middle East IX / DXB')
+  }
 })

@@ -543,7 +543,8 @@ input { accent-color: var(--accent); }
 .admin-tool h3 svg, .detail-panel h3 svg, .detail-section-title svg { color: var(--accent-ink); }
 .admin-tool p, .studio-save-status p { color: var(--muted); font-size: 12px; margin: 7px 0 10px; line-height: 1.7; }
 .mesh-port { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; color: var(--muted); }
-.mesh-port .control { max-width: 110px; }
+form.mesh-port .control { max-width: 110px; }
+.mesh-port + .mesh-port { margin-top: 9px; }
 .mesh-port label .control { width: 70px; margin-left: 6px; }
 .task-preview { padding-top: 10px; color: var(--muted); }
 .task-preview > div { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 5px 0; font-size: 11px; overflow-wrap: anywhere; }

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { nodesMissingAsn, runAdminAutoSync } from '../autoSync'
+import { meshSyncSignature, nodesMissingAsn, runAdminAutoSync } from '../autoSync'
 import { readMeta } from '../geo'
+import { buildMesh, probeSummaries } from '../mesh'
 import type { Node } from '../types'
 
 const a: Node = { id: 1, name: 'RackNerd test', online: true, metrics: null, ipv4: '8.8.8.8' }
@@ -100,6 +101,8 @@ test('a second sync repairs a failed assignment using the task already created',
   })
   const [first, second] = await Promise.all([runAdminAutoSync(complete), runAdminAutoSync(complete)])
   const third = await runAdminAutoSync(complete)
+  assert.equal(first.failures?.length, 1)
+  assert.equal(second.failures, undefined)
   assert.deepEqual(
     [first, second, third].map(({ meshCreated, meshApplied }) => [meshCreated, meshApplied]),
     [
@@ -115,4 +118,92 @@ test('a second sync repairs a failed assignment using the task already created',
       ['[MESH] dst:2', [1]],
     ],
   )
+})
+
+test('sync signature changes when a node connects, gets IPs or changes ports', () => {
+  const offline = { ...a, ipv4: undefined, online: false }
+  const online = { ...offline, online: true }
+  const addressed = { ...online, addresses: [{ address: '2001:0DB8::1' }] }
+  const normalized = { ...online, ipv6: '2001:db8::1' }
+  const signature = (node: Node, port = 443, meta = {}) => meshSyncSignature([node, b], port, meta)
+  assert.notEqual(signature(offline), signature(online))
+  assert.notEqual(signature(online), signature(addressed))
+  assert.equal(signature(addressed), meshSyncSignature([b, normalized], 443, {}))
+  assert.notEqual(signature(addressed), signature(addressed, 80))
+  assert.notEqual(signature(addressed), signature(addressed, 443, { 1: { meshPort: 22 } }))
+})
+
+test('sync rescues custom IP-matched task IDs so visitors without IP fields see both mesh directions', async (t) => {
+  const one = { ...a, name: 'Orchid Compute', ipv4: '192.0.2.1', country: 'AU' }
+  const two = { ...b, name: 'Quartz Transit', ipv4: undefined, addresses: [{ address: '2001:db8::2' }], country: 'BR' }
+  const complete = {
+    '1': { asn: 'AS64512', lat: -33.869, lng: 151.209 },
+    '2': { asn: 'AS64513', lat: -23.55, lng: -46.633 },
+  }
+  const tasks = [
+    { id: 10, name: '[MESH] dst:1', target: '192.0.2.1:443', interval: 60, nodes: [2] },
+    { id: 20, name: 'South link TCP', target: '[2001:db8:0:0::2]:22', interval: 60, nodes: [1] },
+    { id: 21, name: 'Quartz Transit', target: '[2001:db8::2]:80', interval: 60, nodes: [1] },
+    { id: 22, name: 'Custom mapped TCP', target: '[2001:db8::2]:8080', interval: 60, nodes: [1] },
+  ]
+  const mapping = { 'Custom mapped TCP': '2', 99: '1' }
+  let site = { meshProbeMappingJson: JSON.stringify(mapping) }
+  const writes: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method) writes.push(`${init.method} ${url}`)
+    if (url === '/api/nodes') return Response.json({ admin: true, nodes: [one, two] })
+    if (url === '/api/ping-tasks') return Response.json({ tasks })
+    if (url === '/api/themes/hello-world/config') {
+      if (init?.method === 'PUT') site = JSON.parse(String(init.body))
+      return Response.json(site)
+    }
+    throw new Error('Unexpected request')
+  })
+  const result = await runAdminAutoSync(complete, 443, mapping)
+  assert.deepEqual([result.meshCreated, result.meshApplied, result.failures], [0, 0, undefined])
+  const text = result.configPatch!.meshProbeMappingJson!
+  assert.deepEqual(JSON.parse(text), { ...mapping, 20: '2' })
+  assert.equal(text, site.meshProbeMappingJson)
+
+  const probes = new Map([tasks[0], tasks[1]].map((task) => [String(task.nodes[0]), probeSummaries({
+    metrics: [], loss: {}, probes: { [task.id]: task.name }, ping: [{ task_id: task.id, ts: 1, latency: 180 }],
+  })]))
+  const publicFleet = [{ ...one, ipv4: undefined }, { ...two, addresses: undefined }]
+  assert.equal(buildMesh(publicFleet, probes, complete, '', '{}').length, 1)
+  assert.deepEqual(
+    buildMesh(publicFleet, probes, complete, '', text).map(({ source, target }) => [source.id, target.id]),
+    [[1, 2], [2, 1]],
+  )
+  const repeat = await runAdminAutoSync(complete, 443, mapping)
+  assert.equal(repeat.configPatch, undefined)
+  assert.deepEqual(writes, ['PUT /api/themes/hello-world/config'])
+})
+
+test('background sync refreshes stale canonical IPs and honors saved per-node ports without a config write', async (t) => {
+  const refreshed = [{ ...a, ipv4: undefined, ipv4_auto: '198.51.100.4' }, { ...b, ipv4: '192.0.2.2' }]
+  const complete = {
+    '1': { asn: 'AS64512', lat: 1, lng: 2, meshPort: 22 },
+    '2': { asn: 'AS64513', lat: 3, lng: 4 },
+  }
+  const writes: string[] = []
+  const tasks = [
+    { id: 5, name: '[MESH] dst:1', target: '192.0.2.1:443', interval: 60, nodes: [2] },
+    { id: 6, name: '[MESH] dst:2', target: 'old.example:80', interval: 60, nodes: [1] },
+  ]
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method) writes.push(`${init.method} ${url}`)
+    if (url === '/api/nodes') return Response.json({ admin: true, nodes: refreshed })
+    assert.equal(url, '/api/ping-tasks')
+    if (init?.method === 'POST') {
+      const { id, target } = JSON.parse(String(init.body))
+      assert.equal(id, 5)
+      tasks[0].target = target
+      return Response.json({ id })
+    }
+    return Response.json({ tasks })
+  })
+  assert.equal((await runAdminAutoSync(complete, 80)).meshApplied, 1)
+  assert.deepEqual(tasks.map(({ target }) => target), ['198.51.100.4:22', 'old.example:80'])
+  assert.equal((await runAdminAutoSync(complete, 80)).meshApplied, 0)
+  assert.deepEqual(writes, ['POST /api/ping-tasks'])
 })

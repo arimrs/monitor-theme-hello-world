@@ -27,6 +27,7 @@ export type Config = {
   showMeshArcs: boolean
   showAsnLabels: boolean
   meshRefreshSec: number
+  meshProbePort: number
   meshProbeMappingJson: string
   routeHopsJson: string
   cityRulesText: string
@@ -108,6 +109,12 @@ export type Node = {
   agent_version?: string
   ipv4?: string
   ipv6?: string
+  addresses?: Array<{ family?: string; ip?: string; address?: string; source?: string }>
+  ip?: string
+  ipv4_pin?: string
+  ipv4_auto?: string
+  ipv6_pin?: string
+  ipv6_auto?: string
 }
 export type Me = { authed?: boolean; site_name?: string; public_page?: boolean; history_days?: number }
 export type Ping = { task_id: Id; ts: number; latency: number | null; band?: [number, number]; loss?: number }
@@ -126,6 +133,7 @@ export type NodeMeta = {
   geoSource?: 'manual' | 'ip'
   asn?: string
   asnOrg?: string
+  meshPort?: number
   renewDate?: string
   expireDate?: string
   price?: number

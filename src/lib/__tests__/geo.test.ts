@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { capitals } from '../../data/capitals'
-import { cityRules, countryNameEn, formatGeoLocation, nodeGeo, withPopCodes } from '../geo'
+import { cityRules, countryNameEn, formatGeoLocation, lookupCity, nodeGeo, readMeta, withPopCodes } from '../geo'
 import { buildFleetTopology, type Probe } from '../mesh'
 import { buildRouteMap } from '../routing'
 import type { MetaMap, Node } from '../types'
@@ -79,4 +79,64 @@ test('manual coordinates and sparse or one-way measurements leave the assigned c
   inflated.set('1', [probe(2, 58), probe(3, 151), probe(4, 129)])
   inflated.set('3', [probe(1, 151)])
   assert.deepEqual(buildFleetTopology(fleet, inflated, {}, '', '{}').geography.get('1'), washington)
+})
+
+test('mesh ports round trip only as integers within the TCP port range', () => {
+  const meta = Object.fromEntries([1, 65535, 0, 65536, 80.5, '22', null].map((meshPort, id) => [id, { meshPort }]))
+  assert.deepEqual(readMeta(JSON.stringify(meta)), {
+    0: { meshPort: 1 }, 1: { meshPort: 65535 }, 2: {}, 3: {}, 4: {}, 5: {}, 6: {},
+  })
+})
+
+test('global metro aliases normalize to English and carry stable POP codes', () => {
+  const metros = [
+    ['AU', '澳洲 墨尔本', 'Melbourne', 'MEL'],
+    ['NZ', '奥克兰', 'Auckland', 'AKL'],
+    ['FR', '法国 马赛', 'Marseille', 'MRS'],
+    ['PL', 'Warszawa', 'Warsaw', 'WAW'],
+    ['FI', '赫尔辛基', 'Helsinki', 'HEL'],
+    ['SE', 'Göteborg', 'Gothenburg', 'GOT'],
+    ['CH', 'Zürich', 'Zurich', 'ZRH'],
+    ['IT', 'Milano', 'Milan', 'MIL'],
+    ['ES', '巴塞罗那', 'Barcelona', 'BCN'],
+    ['KR', '서울', 'Seoul', 'ICN'],
+    ['IN', 'मुंबई', 'Mumbai', 'BOM'],
+    ['BR', 'São Paulo', 'Sao Paulo', 'SAO'],
+    ['CL', '圣地亚哥', 'Santiago', 'SCL'],
+    ['AR', '布宜诺斯艾利斯', 'Buenos Aires', 'BUE'],
+    ['AE', 'دبي', 'Dubai', 'DXB'],
+    ['TR', 'İstanbul', 'Istanbul', 'IST'],
+    ['RU', 'Москва', 'Moscow', 'MOW'],
+    ['CN', '深圳', 'Shenzhen', 'SZX'],
+    ['TW', '臺北', 'Taipei', 'TPE'],
+  ]
+  const located = metros.map(([country, city], id) => {
+    const node = { ...fleet[0], id, name: 'Quartz Compute', country }
+    return { node, geo: nodeGeo(node, { city }, [])! }
+  })
+  assert.deepEqual(withPopCodes(located).map(({ geo, pop }) => [geo.city, pop]), metros.map((r) => r.slice(2)))
+  const generic = { ...fleet[0], name: 'Compute for Projects', country: 'AU' }
+  assert.equal(nodeGeo(generic, undefined, [])?.city, 'Sydney')
+})
+
+test('RTT evidence corrects GeoIP beacons for arbitrary Australian, Brazilian and French providers', () => {
+  const cases = [
+    { country: 'AU', wrong: 'Sydney', city: 'Perth', anchors: [['AU', 'Melbourne', 41], ['SG', 'Singapore', 56]] },
+    { country: 'BR', wrong: 'Fortaleza', city: 'Sao Paulo', anchors: [['BR', 'Sao Paulo', 3], ['AR', 'Buenos Aires', 26]] },
+    { country: 'FR', wrong: 'Montreal', city: 'Marseille', anchors: [['GB', 'London', 17], ['IT', 'Milan', 9]] },
+  ] as const
+  for (const { country, wrong, city, anchors } of cases) {
+    const nodes = [
+      { ...fleet[0], name: 'Orchid Compute', country },
+      ...anchors.map(([country, city], index) => ({ ...fleet[index + 1], name: `Quartz ${city}`, country })),
+    ]
+    const meta = { '1': { ...lookupCity(wrong)!, geoSource: 'ip' } } satisfies MetaMap
+    const measurements = new Map<string, Probe[]>([
+      ['1', anchors.map(([, , rtt], i) => probe(i + 2, rtt))],
+      ...anchors.map(([, , rtt], i): [string, Probe[]] => [String(i + 2), [probe(1, rtt)]]),
+    ])
+    const { geography, links } = buildFleetTopology(nodes, measurements, meta, '', '{}')
+    assert.equal(geography.get('1')?.city, city)
+    assert.ok(links.filter(({ source }) => source.id === 1).every(({ sourceGeo }) => sourceGeo?.city === city))
+  }
 })

@@ -11,6 +11,12 @@ const statusMessages: Record<number, string> = {
   504: '监控服务响应超时',
 }
 
+export class HttpError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
@@ -21,10 +27,11 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const plain = response.headers.get('Content-Type')?.toLowerCase().startsWith('text/plain')
-    throw new Error(
+    throw new HttpError(
       plain
         ? await response.text()
         : (statusMessages[response.status] ?? `监控服务请求失败（${response.status}）`),
+      response.status,
     )
   }
   if (response.status === 204) return undefined as T

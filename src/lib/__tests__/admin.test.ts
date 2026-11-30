@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { discoverNodes, isPrivateOrReservedIp, meshPlan, type Task } from '../admin'
+import { discoverNodes, isPrivateOrReservedIp, meshPlan, nodeIps, provisionMesh, type Task } from '../admin'
 import type { Node } from '../types'
 
 const nodes: Node[] = [
@@ -77,4 +77,176 @@ test('discovery uses public IPv6 when IPv4 is private and falls back for a missi
   })
   assert.equal(calls.length, 3)
   assert.ok(calls.every((url) => url.includes(encodeURIComponent(fleet[0].ipv6!))))
+})
+
+const peer = (id: number, fields: Partial<Node> = {}): Node =>
+  ({ id, name: `Test peer ${id}`, online: true, metrics: null, ...fields })
+
+test('IP extraction covers both address payloads and every legacy field, with normalized family order', () => {
+  const node = peer(1, {
+    addresses: [
+      { family: 'v6', ip: ' [2001:0DB8:0:0::1] ', source: 'interface' },
+      { address: '192.0.2.1', source: 'manual' },
+      { family: 'v4', ip: '192.0.2.2', source: 'exit' },
+      { ip: 'invalid' },
+    ],
+    ipv4_pin: '192.0.2.1',
+    ipv4: '192.0.2.3',
+    ipv4_auto: '192.0.2.4',
+    ipv6_pin: '2001:db8::2',
+    ipv6: '2001:db8::3',
+    ipv6_auto: '2001:db8::4',
+    ip: '192.0.2.5',
+  })
+  assert.deepEqual(nodeIps(node), [
+    '192.0.2.1', '192.0.2.2', '2001:db8::1', '192.0.2.3', '192.0.2.4',
+    '2001:db8::2', '2001:db8::3', '2001:db8::4', '192.0.2.5',
+  ])
+  assert.deepEqual(nodeIps({ ...node, ipv6_auto: '2606:4700:4700::1111', ip: '8.8.8.8' }), [
+    '2606:4700:4700::1111', '8.8.8.8',
+  ])
+  assert.deepEqual(nodeIps(peer(1, { ipv4: '192.0.2.1', ipv6: '::ffff:192.0.2.1' })), ['192.0.2.1'])
+  assert.deepEqual(
+    meshPlan([node, peer(2, { ip: '198.51.100.2' })], [], 80).planned.map(({ target }) => target),
+    ['192.0.2.1:80', '198.51.100.2:80'],
+  )
+})
+
+test('NAT peers share IPv4 across distinct ports or fall back to IPv6, even when fleet order changes', () => {
+  const a = peer(1, { ipv4_pin: '192.0.2.9', ipv6_auto: '2001:db8::1' })
+  const b = peer(2, { ipv4_auto: '192.0.2.9' })
+  const c = peer(3, { ip: '192.0.2.9', ipv6_pin: '2001:db8::3' })
+  const targets = (fleet: Node[], tasks: Task[] = [], ports = {}) =>
+    Object.fromEntries(meshPlan(fleet, tasks, 443, ports).planned.map(({ name, target }) => [name, target]))
+  const expected = { '[MESH] dst:1': '[2001:db8::1]:443', '[MESH] dst:2': '192.0.2.9:443', '[MESH] dst:3': '[2001:db8::3]:443' }
+  assert.deepEqual(targets([a, b, c]), expected)
+  assert.deepEqual(targets([c, b, a]), expected)
+  const shared = [b, { ...c, ipv6_pin: undefined }]
+  assert.equal(meshPlan(shared, [], 443).skipped.length, 1)
+  assert.deepEqual(targets(shared, [], { 3: { meshPort: 2222 } }), {
+    '[MESH] dst:2': '192.0.2.9:443', '[MESH] dst:3': '192.0.2.9:2222',
+  })
+
+  const ambiguous = { id: 9, name: 'Existing check', target: '192.0.2.9:443', interval: 60, nodes: [1] }
+  assert.deepEqual(meshPlan([a, b, c], [ambiguous], 443).matchedByIp, [])
+  const unambiguous = { ...ambiguous, target: '192.0.2.9:2222' }
+  assert.deepEqual(meshPlan([a, b, c], [unambiguous], 443, { 3: { meshPort: 2222 } }).matchedByIp, [
+    { task: unambiguous, targetId: 3 },
+  ])
+  const existing = { ...ambiguous, name: '[MESH] dst:1', nodes: [2] }
+  assert.equal(meshPlan([a, b], [existing], 443).skipped.length, 1)
+  assert.deepEqual(meshPlan([a, b], [existing], 443, {}, { syncPorts: true }).planned.map(({ target }) => target), [
+    '[2001:db8::1]:443', '192.0.2.9:443',
+  ])
+})
+
+test('literal target updates keep task ID, interval and existing assignments, and leave domains untouched', async (t) => {
+  const fleet = [peer(1, { ipv6_auto: '2001:db8::a' }), peer(2, { ip: '198.51.100.2' }), peer(3)]
+  const stale: Task = { id: 9, name: '[MESH] dst:1', target: '192.0.2.1:80', interval: 25, nodes: [2, 99] }
+  const domain: Task = { id: 10, name: '[MESH] dst:2', target: 'old.example:80', interval: 60, nodes: [1, 3] }
+  let saved = stale
+  const writes: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    assert.equal(url, '/api/ping-tasks')
+    if (init?.method === 'POST') {
+      const { base, ...body } = JSON.parse(String(init.body))
+      assert.deepEqual(base, saved.nodes)
+      saved = body
+      writes.push(body)
+      return Response.json({ id: body.id })
+    }
+    return Response.json({ tasks: [saved, domain] })
+  })
+  const metadata = { '1': { meshPort: 22 }, '2': { meshPort: 8080 } }
+  const plan = meshPlan(fleet, [stale, domain], 443, metadata)
+  assert.deepEqual(plan.planned, [{
+    task: stale, name: stale.name, target: '[2001:db8::a]:22', needsUpdate: true, consumerIds: [3],
+  }])
+  const result = await provisionMesh(fleet, 443, metadata, { syncPorts: true })
+  assert.deepEqual([result.created, result.applied, result.failures], [0, 1, []])
+  assert.deepEqual(writes, [{ ...stale, target: '[2001:db8::a]:22', nodes: [2, 99, 3], auto_join: false }])
+  assert.equal((await provisionMesh(fleet, 443, metadata)).applied, 0)
+  assert.equal(writes.length, 1)
+})
+
+test('a blocked target update keeps that endpoint reserved until it can move', async (t) => {
+  const fleet = [peer(1, { ip: '192.0.2.2' }), peer(2, { ip: '192.0.2.1' }), peer(3, { ip: '192.0.2.2' })]
+  const stale = { id: 7, name: '[MESH] dst:1', target: '192.0.2.1:443', interval: 60, nodes: [2, 3] }
+  const fixed = { id: 8, name: '[MESH] dst:3', target: '192.0.2.2:443', interval: 60, nodes: [1, 2] }
+  const blocked = meshPlan(fleet, [stale, fixed], 443)
+  assert.equal(blocked.skipped.length, 2)
+  assert.equal(blocked.planned.length, 0)
+
+  const writes: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ tasks: [stale, fixed] })
+    writes.push(JSON.parse(String(init.body)))
+    return new Response(null, { status: 409 })
+  })
+  const result = await provisionMesh(fleet, 443, { 1: { meshPort: 22 } })
+  assert.equal(result.created, 0)
+  assert.equal(result.failures.length, 2)
+  assert.equal(writes.length, 1)
+})
+
+test('valid literal targets keep their existing port until calibration or an explicit override', () => {
+  const fleet = [peer(1, { ip: '192.0.2.1' }), peer(2, { ip: '192.0.2.2' })]
+  const tasks = [
+    { id: 1, name: 'mesh dst:1', target: '192.0.2.1:80', interval: 60, nodes: [2] },
+    { id: 2, name: '[MESH] Test peer 2', target: '192.0.2.2:80', interval: 60, nodes: [1] },
+  ]
+  assert.deepEqual(meshPlan(fleet, tasks, 443).planned, [])
+  assert.deepEqual(meshPlan(fleet, tasks, 443, {}, { syncPorts: true }).planned.map((item) => item.target), ['192.0.2.1:443'])
+  assert.deepEqual(meshPlan(fleet, tasks, 443, { 1: { meshPort: 22 } }).planned.map((item) => item.target), ['192.0.2.1:22'])
+})
+
+test('older Hubs merge assignments through task saves and preserve existing task settings', async (t) => {
+  const fleet = [peer(1, { ip: '192.0.2.1' }), peer(2, { ip: '192.0.2.2' })]
+  const task: Task = { id: 9, name: '[MESH] dst:1', target: 'old.example:80', interval: 30, nodes: [99], auto_join: true }
+  const saved: Task[] = [task]
+  let assignmentCalls = 0
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/nodes/')) {
+      assignmentCalls++
+      return new Response(null, { status: 404 })
+    }
+    assert.equal(url, '/api/ping-tasks')
+    if (init?.method !== 'POST') return Response.json({ tasks: saved })
+    const { base, ...payload } = JSON.parse(String(init.body))
+    if (!payload.id) {
+      const id = saved.length + 9
+      saved.push({ ...payload, id })
+      return Response.json({ id })
+    }
+    const index = saved.findIndex(({ id }) => id === payload.id)
+    assert.deepEqual(base, saved[index].nodes)
+    saved[index] = payload
+    return Response.json({ id: payload.id })
+  })
+  const result = await provisionMesh(fleet, 443)
+  assert.deepEqual([result.created, result.applied, result.failures, assignmentCalls], [1, 2, [], 1])
+  assert.deepEqual(saved, [
+    { ...task, nodes: [99, 2] },
+    { id: 10, name: '[MESH] dst:2', target: '192.0.2.2:443', interval: 60, nodes: [1], auto_join: false },
+  ])
+})
+
+test('discovery looks up each public address once with at most three simultaneous requests', async (t) => {
+  const ips = ['1.1.1.1', '8.8.8.8', '9.9.9.9', '8.8.4.4', '1.0.0.1']
+  let active = 0
+  let maxActive = 0
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url)
+    maxActive = Math.max(maxActive, ++active)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    active--
+    return Response.json({ city: 'Example City', latitude: 0, longitude: 0, connection: { asn: 64512 } })
+  })
+  const fleet = [...ips, ips[0], '192.0.2.1'].map((ip, index) => peer(index + 1, { addresses: [{ address: ip }] }))
+  const result = await discoverNodes(fleet)
+  assert.equal(maxActive, 3)
+  assert.deepEqual(calls, ips.map((ip) => `https://ipwho.is/${ip}`))
+  assert.equal(Object.keys(result.meta).length, 6)
+  assert.deepEqual(result.missed, ['Test peer 7'])
 })
