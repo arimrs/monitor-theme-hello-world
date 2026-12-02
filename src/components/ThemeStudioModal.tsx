@@ -1,6 +1,6 @@
 import { parseTrafficLedger } from '../lib/trafficLedger'
 import { bytes } from '../lib/protocol'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   Check,
@@ -13,9 +13,12 @@ import {
   SlidersHorizontal,
   WalletCards,
 } from 'lucide-react'
-import { adminNodes, discoverNodes, getTasks, meshPlan, provisionMesh, syncNodeFinance } from '../lib/admin'
+import {
+  adminNodes, discoverNodes, getInstalledThemes, getTasks, meshPlan, resumeMeshTasks, suspendMeshTasks, switchHubTheme,
+  syncNodeFinance, ThemeSwitchError, type HubTheme,
+} from '../lib/admin'
 import { accentColors } from '../lib/accents'
-import { billingControls, fields } from '../lib/config'
+import { billingControls, fields, jsonObject, parseMeshSuspension } from '../lib/config'
 import { formatGeoLocation } from '../lib/geo'
 import { cycleLabels, currency } from '../lib/finance'
 import { readMeta } from '../lib/geo'
@@ -66,6 +69,8 @@ type Props = {
   reset: () => void
   onCalibrate: (id: string) => void
   refreshMesh: () => void
+  acceptSitePatch: (patch: Partial<Config>, keepPaused?: boolean) => void
+  meshMapping: string
 }
 
 function Settings({ keys, config, patch }: Pick<Props, 'config' | 'patch'> & { keys: readonly (keyof Config)[] }) {
@@ -524,26 +529,72 @@ function AdminTools({
   config,
   patch,
   refreshMesh,
+  acceptSitePatch,
+  meshMapping,
   execute,
   busy,
-}: Pick<Props, 'config' | 'patch' | 'refreshMesh'> & {
+}: Pick<Props, 'config' | 'patch' | 'refreshMesh' | 'acceptSitePatch' | 'meshMapping'> & {
   execute: (job: () => Promise<string>) => void
   busy: boolean
 }) {
   const [customPort, setPort] = useState<string>()
   const port = customPort ?? String(config.meshProbePort)
   const meta = useMemo(() => readMeta(config.nodeMetaJson), [config.nodeMetaJson])
+  const mapping = useMemo(() => jsonObject(meshMapping), [meshMapping])
+  const suspension = parseMeshSuspension(config.meshSuspendedJson)
+  const paused = suspension?.paused === true
+  const [themes, setThemes] = useState<HubTheme[]>()
+  const [themeError, setThemeError] = useState('')
+  const [pauseIncomplete, setPauseIncomplete] = useState(false)
+  const [target, setTarget] = useState('')
   const [preview, setPreview] = useState<ReturnType<typeof meshPlan>>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void getInstalledThemes(controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setThemes(rows.filter((row) => row.short !== 'hello-world'))
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setThemeError((error as Error).message)
+    })
+    return () => controller.abort()
+  }, [])
+  const pauseOrResume = () => execute(async () => {
+    const fleet = await adminNodes()
+    if (paused && !pauseIncomplete) {
+      const result = await resumeMeshTasks(fleet, config.meshProbePort, meta, mapping, config.meshSuspendedJson)
+      if (result.configPatch) acceptSitePatch(result.configPatch)
+      refreshMesh()
+      if (result.failures.length) throw new Error(`互测恢复未完成：${result.failures.join('；')}`)
+      return `互测已恢复 · 应用 ${result.applied} 项，跳过 ${result.skipped} 项`
+    }
+    const result = await suspendMeshTasks(fleet, mapping, 'manual')
+    setPauseIncomplete(result.failures.length > 0)
+    acceptSitePatch(result.configPatch)
+    setPreview(undefined)
+    refreshMesh()
+    if (result.failures.length) throw new Error(`部分互测暂停失败：${result.failures.join('；')}`)
+    return `已暂停 ${result.suspendedTasks} 个互测任务`
+  })
+  const switchTheme = () => execute(async () => {
+    try {
+      await switchHubTheme(target, await adminNodes(), mapping)
+      location.assign('/')
+      return '正在切换 Hub 主题…'
+    } catch (error) {
+      if (error instanceof ThemeSwitchError) acceptSitePatch(error.configPatch, true)
+      throw error
+    }
+  })
   const handlePreview = (event: FormEvent) => {
     event.preventDefault()
     execute(async () => {
-      const next = meshPlan(await adminNodes(), await getTasks(), Number(port), meta)
+      const next = meshPlan(await adminNodes(), await getTasks(), Number(port), meta, { mapping })
       setPreview(next)
       return `预览已生成 · ${next.planned.length} 个目标`
     })
   }
   const apply = (syncPorts = false) => execute(async () => {
-    const result = await provisionMesh(await adminNodes(), Number(port), meta, { syncPorts })
+    const result = await resumeMeshTasks(await adminNodes(), Number(port), meta, mapping, config.meshSuspendedJson, { syncPorts, provisionOnly: true })
+    if (result.configPatch) acceptSitePatch(result.configPatch)
     setPreview(undefined)
     refreshMesh()
     const summary = `已新建 ${result.created} 条，应用 ${result.applied} 项，跳过 ${result.skipped} 项。`
@@ -552,6 +603,25 @@ function AdminTools({
   })
   return (
     <div className="admin-tools">
+      <Glass className="admin-tool mesh-hosting">
+        <h3><Globe2 size={17} /> 主题切换与互测托管</h3>
+        <Chip tone={paused ? 'amber' : 'green'}>
+          {pauseIncomplete ? '暂停未完成' : paused ? suspension.reason === 'manual' ? '已手动暂停' : '已暂停（切换主题托管）' : '运行中'}
+        </Chip>
+        <p>通过此处切换主题会暂停本主题的全部互测，保留任务和历史。返回 Hello World 后，管理员打开主题即可自动恢复。在 Hub 后台切换前也可以在此手动暂停，返回后再手动恢复。</p>
+        <div className="mesh-port">
+          <select className="control theme-picker" aria-label="目标 Hub 主题" value={target}
+            onChange={(event) => setTarget(event.target.value)} disabled={busy || !themes?.length}>
+            <option value="">{themeError ? '无法读取主题' : !themes ? '正在读取主题…' : themes.length ? '选择其他 Hub 主题' : '未安装其他主题'}</option>
+            {themes?.map((theme) => <option key={theme.short} value={theme.short}>{theme.name}</option>)}
+          </select>
+          <button className="primary" disabled={busy || !target} onClick={switchTheme}>取消本主题互测并切换主题</button>
+          <button className="control" disabled={busy} onClick={pauseOrResume}>
+            {paused && !pauseIncomplete ? '立即恢复本主题互测' : '暂停本主题全部互测'}
+          </button>
+        </div>
+        {themeError && <p role="status">{themeError}</p>}
+      </Glass>
       <Glass className="admin-tool">
         <h3>
           <Satellite size={17} /> VPS 互测任务
@@ -579,10 +649,10 @@ function AdminTools({
           </button>
         </form>
         <div className="mesh-port">
-          <button className="primary" disabled={busy || !validPort(Number(port))} onClick={() => apply()}>
+          <button className="primary" disabled={busy || paused || !validPort(Number(port))} onClick={() => apply()}>
             补齐缺失互测
           </button>
-          <button className="control" disabled={busy || !validPort(Number(port))} onClick={() => apply(true)}>
+          <button className="control" disabled={busy || paused || !validPort(Number(port))} onClick={() => apply(true)}>
             校准互测目标端口/IP
           </button>
         </div>
@@ -651,19 +721,26 @@ export function ThemeStudioModal({
   save,
   reset,
   refreshMesh,
+  acceptSitePatch,
+  meshMapping,
   onCalibrate,
 }: Props) {
   const [tab, setTab] = useState(0)
   const [busy, setBusy] = useState(false)
+  const running = useRef(false)
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean }>()
   const execute = (job: () => Promise<string>) => {
-    if (busy) return
+    if (running.current) return
+    running.current = true
     setBusy(true)
     setFeedback(undefined)
-    void job()
+    void Promise.resolve().then(job)
       .then((message) => setFeedback({ message, ok: true }))
       .catch((error: unknown) => setFeedback({ message: (error as Error).message, ok: false }))
-      .finally(() => setBusy(false))
+      .finally(() => {
+        running.current = false
+        setBusy(false)
+      })
   }
   return (
     <Drawer title="主题工坊" description="HELLO WORLD STUDIO" close={close} className="studio-drawer">
@@ -693,7 +770,8 @@ export function ThemeStudioModal({
           <>
             <Settings keys={topology} config={config} patch={patch} />
             {admin && (
-              <AdminTools config={config} patch={patch} refreshMesh={refreshMesh} execute={execute} busy={busy} />
+              <AdminTools config={config} patch={patch} refreshMesh={refreshMesh} acceptSitePatch={acceptSitePatch}
+                meshMapping={meshMapping} execute={execute} busy={busy} />
             )}
           </>
         )}

@@ -29,6 +29,7 @@ export type Config = {
   meshRefreshSec: number
   meshProbePort: number
   meshProbeMappingJson: string
+  meshSuspendedJson: string
   routeHopsJson: string
   cityRulesText: string
   showFinanceBar: boolean

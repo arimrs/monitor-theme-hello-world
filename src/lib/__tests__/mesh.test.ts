@@ -174,7 +174,7 @@ test('geo rule order prioritizes explicit coordinates, then rules, then real cap
   assert.deepEqual(nodeGeo(a, { city: 'Override', lat: 0, lng: 0 }, rules), { city: 'Override', lat: 0, lng: 0 })
   assert.equal(nodeGeo({ ...a, name: 'random', country: 'GB' }, undefined, [])?.city, 'London')
   assert.equal(nodeGeo({ ...a, name: 'random', country: 'XX' }, undefined, []), undefined)
-  assert.deepEqual(readMeta('{"1":{"lat":999,"price":-15,"city":"巴黎","ip":"1.1.1.1","routes":{"ct":"163"}}}'), {
+  assert.deepEqual(readMeta('{"1":{"lat":999,"price":-15,"city":"巴黎","ip":"192.0.2.10","routes":{"ct":"163"}}}'), {
     '1': { city: '巴黎', routes: { ct: '163' } },
   })
   const point = greatCircle(unit(0, 0), unit(0, 180), 0.5)

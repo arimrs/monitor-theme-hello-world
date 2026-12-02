@@ -30,7 +30,8 @@ export function writeLocal(key: string, value: unknown) {
 }
 
 export const billingControls = ['showFinanceBar', 'publicShowFinance', 'publicShowExpiry'] as const
-const localField = (key: string) => !billingControls.some((setting) => setting === key)
+const adminOnlyControls = [...billingControls, 'meshSuspendedJson'] as const
+const localField = (key: string) => !adminOnlyControls.some((setting) => setting === key)
 const fitsConfig = (field: Field, value: unknown) =>
   fits(field, value) && (field.key !== 'meshProbePort' || validPort(value))
 
@@ -68,7 +69,8 @@ export async function loadConfig(signal?: AbortSignal): Promise<{ site: Config; 
 
 export function applyConfigPatch(raw: unknown, values: Partial<Config>, source: 'site' | 'local' = 'site') {
   const next = { ...record(raw) }
-  if (source === 'local') for (const key of billingControls) delete next[key]
+  delete next.__proto__
+  if (source === 'local') for (const key of adminOnlyControls) delete next[key]
   const patch = values as Record<string, Scalar>
   for (const field of fields) {
     if (source === 'local' && !localField(field.key)) continue
@@ -100,10 +102,40 @@ export function saveLocal(values: Partial<Config>) {
 
 export function jsonObject(value: string) {
   try {
-    return record(JSON.parse(value))
+    return Object.fromEntries(Object.entries(record(JSON.parse(value))).filter(([key]) => key !== '__proto__'))
   } catch {
     return {}
   }
+}
+
+export type MeshSuspension = {
+  paused: boolean
+  reason: 'theme-switch' | 'manual'
+  tasks: Record<string, number[]>
+}
+
+export const positiveId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+
+export function parseMeshSuspension(value: string): MeshSuspension | undefined {
+  try {
+    const state = record(JSON.parse(value))
+    const { paused, reason, tasks } = state
+    if (Object.hasOwn(state, '__proto__') || typeof paused !== 'boolean' ||
+      (reason !== 'theme-switch' && reason !== 'manual') || tasks !== record(tasks)) return
+    const entries = Object.entries(tasks)
+    if (entries.some(([id, ids]) => !/^[1-9]\d*$/.test(id) || !positiveId(Number(id)) ||
+      !Array.isArray(ids) || !ids.every(positiveId))) return
+    return { paused, reason, tasks: Object.fromEntries(entries.map(([id, ids]) => [id, [...new Set(ids as number[])]])) }
+  } catch {
+    return undefined
+  }
+}
+
+export async function getSiteConfig() {
+  const saved = record(await api<unknown>(url))
+  if (Object.hasOwn(saved, 'meshSuspendedJson') && typeof saved.meshSuspendedJson !== 'string')
+    throw new Error('Hub 的互测托管状态无效，请检查主题设置')
+  return { ...defaults, ...selectConfig(saved) }
 }
 
 export function resolveTone(mode: Config['themeMode'], prefersLight: boolean, now = Date.now()) {

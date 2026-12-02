@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { capitals } from '../../data/capitals'
-import { cityRules, countryNameEn, formatGeoLocation, lookupCity, nodeGeo, readMeta, withPopCodes } from '../geo'
+import { cityNameEn, cityRules, countryNameEn, formatGeoLocation, lookupCity, nodeGeo, readMeta, withPopCodes } from '../geo'
 import { buildFleetTopology, type Probe } from '../mesh'
 import { buildRouteMap } from '../routing'
 import type { MetaMap, Node } from '../types'
@@ -16,6 +16,8 @@ test('English regions and locations avoid repeating a city-state or an existing 
   assert.equal(formatGeoLocation('Amsterdam, Netherlands', 'NL'), 'Amsterdam, Netherlands')
   assert.equal(formatGeoLocation('San Jose', 'US'), 'San Jose, United States')
   assert.equal(formatGeoLocation(undefined, 'NL'), 'Netherlands')
+  assert.equal(cityNameEn('  Frankfurt am Main  '), 'Frankfurt')
+  assert.equal(formatGeoLocation('Frankfurt am Main, Germany', 'DE'), 'Frankfurt, Germany')
 })
 
 test('Chinese city matches, configured aliases and capital fallbacks display English while keeping POP codes', () => {

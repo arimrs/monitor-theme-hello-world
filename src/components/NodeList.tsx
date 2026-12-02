@@ -261,7 +261,7 @@ export function NodeTable({
 }) {
   const percentText = (value: number | null) => (value === null ? '—' : `${value.toFixed(1)}%`)
   return (
-    <Glass className="table-overflow">
+    <Glass className="table-overflow" tabIndex={0} role="region" aria-label="节点状态表">
       <table className="data-table fleet-table">
         <thead>
           <tr>
@@ -276,7 +276,7 @@ export function NodeTable({
               ...(canShowExpiry ? ['续费 / 到期'] : []),
               ...(canShowFinance ? ['价格 / 周期', '剩余价值'] : []),
             ].map((label) => (
-              <th key={label}>{label}</th>
+              <th key={label} scope="col">{label}</th>
             ))}
           </tr>
         </thead>

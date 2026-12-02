@@ -11,7 +11,7 @@ import {
   type MeshLink,
 } from '../lib/mesh'
 import { formatGeoLocation, withPopCodes } from '../lib/geo'
-import { clampGlobeLatitude, clampGlobeZoom, dragDeltaToViewDelta, hitArc, renderGlobe, shouldAutoRotate, wheelZoomFactor, zoomAtPointer, type Beacon, type GlobeData } from '../lib/globe-renderer'
+import { clampGlobeLatitude, clampGlobeZoom, dragDeltaToViewDelta, hitEndpoint, hitGlobe, renderGlobe, shouldAutoRotate, wheelZoomFactor, zoomAtPointer, type Beacon, type GlobeData } from '../lib/globe-renderer'
 import { flag } from '../lib/protocol'
 import type { RouteTrace } from '../lib/routing'
 import type { Config, Geo, Id, MetaMap, Node } from '../lib/types'
@@ -39,7 +39,11 @@ type Props = {
 type Hit = { x: number; y: number; beacon?: Beacon; arc?: MeshLink }
 type Point = { x: number; y: number }
 const initialView = { lon: 35, lat: 36, zoom: 1 }
-const pointOf = (event: PointerEvent<HTMLCanvasElement>): Point => ({ x: event.clientX, y: event.clientY })
+const pointOf = (event: MouseEvent<HTMLCanvasElement>): Point => ({ x: event.clientX, y: event.clientY })
+const relativePoint = (point: Point, element: HTMLCanvasElement): Point => {
+  const box = element.getBoundingClientRect()
+  return { x: point.x - box.left, y: point.y - box.top }
+}
 const pointerDistance = (pointers: Map<number, Point>) => {
   const [first, second] = pointers.values()
   return Math.max(1, Math.hypot(first.x - second.x, first.y - second.y))
@@ -81,6 +85,7 @@ export function GlobeCanvas({
     startY: number
     time: number
     moved: boolean
+    passive: boolean
   } | null>(null)
   const flyTo = useCallback((next: Partial<typeof initialView>) => {
     velocity.current = { lon: 0, lat: 0 }
@@ -92,9 +97,27 @@ export function GlobeCanvas({
     }
     resumeCanvas.current()
   }, [])
-  const hits = useRef<ReturnType<typeof renderGlobe>>({ beacons: [], arcs: [] })
+  const hits = useRef<ReturnType<typeof renderGlobe>>({ beacons: [], endpoints: [], arcs: [] })
   const [focusId, setFocus] = useState<string>()
-  const [hover, setHover] = useState<Hit>()
+  const [hoverState, setHoverState] = useState<{ hit?: Hit; route?: string }>({})
+  const hover = hoverState.hit
+  const hoverPointer = useRef<Point | undefined>(undefined)
+  const currentHover = useRef(hoverState)
+  const updateHover = useCallback((point?: Point, preserveRoute = false) => {
+    const current = currentHover.current
+    const hit: Hit | undefined = point && hitGlobe(point.x, point.y, hits.current)
+    // Keep the preview visible while the pointer is over one of its passive markers.
+    const passive = point && !hit && hitEndpoint(point.x, point.y, hits.current.endpoints)
+    const route = hit?.arc?.key ?? (passive || preserveRoute ? current.route : undefined)
+    if (route === current.route && hit?.beacon === current.hit?.beacon &&
+      hit?.arc === current.hit?.arc && (!hit?.beacon || (hit.x === current.hit?.x && hit.y === current.hit?.y))) return
+    currentHover.current = { hit, route }
+    setHoverState(currentHover.current)
+  }, [])
+  const clearHover = useCallback((preserveRoute = false) => {
+    hoverPointer.current = undefined
+    updateHover(undefined, preserveRoute)
+  }, [updateHover])
   const [peerId, setPeerId] = useState<string>()
   const [viewMode, setViewMode] = useState<'full' | 'fan' | 'spine' | 'matrix'>('full')
   const clearSelection = useCallback(() => {
@@ -102,10 +125,10 @@ export function GlobeCanvas({
     velocity.current = { lon: 0, lat: 0 }
     setFocus(undefined)
     setPeerId(undefined)
-    setHover(undefined)
+    clearHover()
     setViewMode((mode) => mode === 'fan' ? 'full' : mode)
     resumeCanvas.current()
-  }, [])
+  }, [clearHover])
   const matrix = config.showMeshMatrix && viewMode === 'matrix'
   const pairs = useMemo(() => new Map(links.map((link) => [link.key, link])), [links])
   const selected = nodes.find((node) => String(node.id) === focusId)
@@ -183,7 +206,7 @@ export function GlobeCanvas({
     tone,
     accent,
     focus,
-    hover: activePair ?? hover?.arc?.key,
+    hover: activePair ?? hoverState.route,
     detailed: viewMode !== 'full',
   }
 
@@ -207,6 +230,7 @@ export function GlobeCanvas({
       const box = element.getBoundingClientRect()
       topSafe = Math.max(6, Math.ceil((stageTop.current?.getBoundingClientRect().bottom ?? box.top) - box.top + 5))
       bottomSafe = Math.max(6, Math.ceil(box.bottom - (stageBottom.current?.getBoundingClientRect().top ?? box.bottom) + 5))
+      resumeCanvas.current()
       if (width === box.width && height === box.height && dpr === (devicePixelRatio || 1)) return
       width = box.width
       height = box.height
@@ -316,8 +340,9 @@ export function GlobeCanvas({
           topSafe,
           bottomSafe,
         })
+        if (hoverPointer.current) updateHover(relativePoint(hoverPointer.current, element))
       }
-      resume()
+      if (animated) resume()
     }
     const size = new ResizeObserver(scale)
     size.observe(host)
@@ -342,7 +367,7 @@ export function GlobeCanvas({
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
       const base = cameraTarget.current ?? position.current
       const box = element.getBoundingClientRect()
-      setHover(undefined)
+      clearHover()
       flyTo(zoomAtPointer(
         { ...base, width, height, mode: live.current.prefs.globeMode },
         wheelZoomFactor(event.deltaY * unit),
@@ -358,11 +383,12 @@ export function GlobeCanvas({
       document.removeEventListener('visibilitychange', onVisible)
       element.removeEventListener('wheel', onWheel)
       cancelAnimationFrame(raf)
+      resumeCanvas.current = () => {}
     }
-  }, [flyTo])
+  }, [clearHover, flyTo, updateHover])
   useEffect(() => {
     resumeCanvas.current()
-  }, [matrix])
+  }, [matrix, arcData, beacons, routes, texture, config, focus, hoverState.route, tone, accent, viewMode, activePair])
 
   useLayoutEffect(() => {
     const tip = tooltip.current
@@ -379,13 +405,13 @@ export function GlobeCanvas({
     const size = new ResizeObserver(positionTip)
     size.observe(host)
     size.observe(tip)
-    const dismiss = () => setHover(undefined)
+    const dismiss = () => clearHover()
     window.addEventListener('touchstart', dismiss, { capture: true, passive: true })
     return () => {
       size.disconnect()
       window.removeEventListener('touchstart', dismiss, true)
     }
-  }, [hover])
+  }, [hover, clearHover])
 
   const reset = () => {
     clearSelection()
@@ -416,26 +442,13 @@ export function GlobeCanvas({
     const base = cameraTarget.current ?? position.current
     flyTo({ zoom: base.zoom * factor })
   }
-  const lookup = (event: MouseEvent<HTMLCanvasElement>) => {
-    const box = event.currentTarget.getBoundingClientRect()
-    const x = event.clientX - box.left,
-      y = event.clientY - box.top
-    let distance = 15
-    const near = hits.current.beacons.reduce<(typeof hits.current.beacons)[number] | undefined>((closest, p) => {
-      const candidate = Math.hypot(x - p.x, y - p.y)
-      if (candidate >= distance) return closest
-      distance = candidate
-      return p
-    }, undefined)
-    const beacon = (
-      near ??
-      hits.current.beacons.find(
-        ({ label }) =>
-          label && x >= label.x && x <= label.x + label.width && y >= label.y && y <= label.y + label.height,
-      )
-    )?.beam
-    const arc = beacon ? undefined : hitArc(x, y, hits.current.arcs)
-    return beacon || arc ? { x, y, beacon, arc } : undefined
+  const lookup = (event: MouseEvent<HTMLCanvasElement>): Hit | undefined => {
+    const { x, y } = relativePoint(pointOf(event), event.currentTarget)
+    return hitGlobe(x, y, hits.current)
+  }
+  const overEndpoint = (event: MouseEvent<HTMLCanvasElement>) => {
+    const { x, y } = relativePoint(pointOf(event), event.currentTarget)
+    return hitEndpoint(x, y, hits.current.endpoints)
   }
   function selectNode(id: string, center = true) {
     if (!id) {
@@ -447,7 +460,7 @@ export function GlobeCanvas({
     setViewMode('fan')
     setFocus(id)
     setPeerId(undefined)
-    setHover(undefined)
+    clearHover()
     const beacon = beacons.find((item) => String(item.node.id) === id)
     if (center && beacon) flyTo({ lon: beacon.geo.lng, lat: beacon.geo.lat })
   }
@@ -457,7 +470,7 @@ export function GlobeCanvas({
     setViewMode('fan')
     setFocus(nodeId)
     setPeerId(String(link.source.id) === nodeId ? String(link.target.id) : String(link.source.id))
-    setHover(undefined)
+    clearHover()
   }
   function connect(id: string) {
     if (!focus || id === focus) {
@@ -468,14 +481,15 @@ export function GlobeCanvas({
     if (link) selectPair(link, focus)
     else {
       setPeerId(id)
-      setHover(undefined)
+      clearHover()
     }
   }
-  const startDrag = (pointer: number, { x, y }: Point, moved = false) => {
+  const startDrag = (pointer: number, { x, y }: Point, moved = false, passive = false) => {
     interaction.current = {
       pointer, x, y, startX: x, startY: y,
       time: performance.now(),
       moved,
+      passive,
     }
   }
   const begin = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -486,20 +500,24 @@ export function GlobeCanvas({
     velocity.current = { lon: 0, lat: 0 }
     const point = pointOf(event)
     active.set(event.pointerId, point)
+    const passive = !lookup(event) && overEndpoint(event)
     if (active.size === 2) {
       interaction.current = null
       pinch.current = { distance: pointerDistance(active), zoom: position.current.zoom }
     } else {
-      startDrag(event.pointerId, point)
+      startDrag(event.pointerId, point, false, passive)
     }
     event.currentTarget.style.cursor = 'grabbing'
-    setHover(undefined)
+    clearHover(passive)
     resumeCanvas.current()
   }
   const move = (event: PointerEvent<HTMLCanvasElement>) => {
     const active = pointers.current
     if (!active.has(event.pointerId)) {
-      if (!active.size && event.pointerType !== 'touch') setHover(lookup(event))
+      if (!active.size && event.pointerType !== 'touch') {
+        hoverPointer.current = pointOf(event)
+        updateHover(relativePoint(hoverPointer.current, event.currentTarget))
+      }
       return
     }
     const box = event.currentTarget.getBoundingClientRect()
@@ -518,6 +536,7 @@ export function GlobeCanvas({
     const x = event.clientX - drag.x,
       y = event.clientY - drag.y
     const moved = drag.moved || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 4
+    if (moved && !drag.moved) clearHover()
     const delta = dragDeltaToViewDelta(x, y, {
       ...position.current,
       ...dimensions,
@@ -552,6 +571,7 @@ export function GlobeCanvas({
     if (event.type !== 'pointerup' || drag.moved) return
     velocity.current = { lon: 0, lat: 0 }
     const hit = lookup(event)
+    if (drag.passive || (!hit && overEndpoint(event))) return
     if (hit?.beacon) connect(String(hit.beacon.node.id))
     else if (hit?.arc) selectPair(hit.arc)
     else clearSelection()
@@ -563,7 +583,7 @@ export function GlobeCanvas({
       ArrowUp: [0, -10],
       ArrowDown: [0, 10],
     }
-    const direction = directions[event.key]
+    const direction = Object.hasOwn(directions, event.key) ? directions[event.key] : undefined
     if (direction) {
       event.preventDefault()
       const base = cameraTarget.current ?? position.current
@@ -591,8 +611,8 @@ export function GlobeCanvas({
           onPointerUp={end}
           onPointerCancel={end}
           onLostPointerCapture={end}
-          onPointerLeave={() => setHover(undefined)}
-          onDoubleClick={(event) => { if (!lookup(event)) reset() }}
+          onPointerLeave={() => clearHover()}
+          onDoubleClick={(event) => { if (!lookup(event) && !overEndpoint(event)) reset() }}
           style={{ cursor: hover ? 'pointer' : 'grab' }}
         />
         <div className="stage-top" ref={stageTop}>
@@ -617,7 +637,7 @@ export function GlobeCanvas({
                       }
                       setFocus(undefined)
                       setPeerId(undefined)
-                      setHover(undefined)
+                      clearHover()
                       setViewMode(mode)
                     }}
                   >
@@ -689,7 +709,10 @@ export function GlobeCanvas({
           )}
           {!matrix && (
             <div className="stage-foot">
-              {flat && <span className="hud detour-pill">2D 绕路轨迹</span>}
+              <div className="hud map-legend">
+                <span><i className="legend-node" aria-hidden="true" />节点 · 可点击</span>
+                <span><i className="legend-endpoint" aria-hidden="true" />端点 · 不可点击</span>
+              </div>
               {selected && !peer && (
                 <div className="hud pin-banner" role="status" title={selected.name}>
                   <Pin size={12} aria-hidden="true" /> <span>已固定 · {selected.name}</span>

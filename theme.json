@@ -2,7 +2,7 @@
   "name": "Hello World · 液态光栅地球",
   "short": "hello-world",
   "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -326,6 +326,13 @@
       "default": "{}",
       "label": "探针映射",
       "help": "JSON 对象，键为探针名或任务 ID，值为节点 ID。"
+    },
+    {
+      "key": "meshSuspendedJson",
+      "type": "text",
+      "default": "{}",
+      "label": "互测托管状态（内部）",
+      "help": "由主题工作室管理。请通过暂停、恢复或切换主题按钮操作。"
     },
     {
       "key": "routeHopsJson",

@@ -100,8 +100,8 @@ export function readCalibrations(): Record<string, Calibration> {
 }
 export function saveCalibration(id: string, patch: Calibration | null) {
   const data = readCalibrations()
-  if (patch) data[id] = { ...data[id], ...patch }
-  else delete data[id]
-  localStorage.setItem(storageKey, JSON.stringify(data))
-  return data
+  const next = patch ? { ...data, [id]: { ...data[id], ...patch } } : data
+  if (!patch) delete next[id]
+  localStorage.setItem(storageKey, JSON.stringify(next))
+  return next
 }

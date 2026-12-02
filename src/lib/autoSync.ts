@@ -1,9 +1,8 @@
-import { adminNodes, discoverNodes, nodeIps, provisionMesh } from './admin'
-import { jsonObject, loadConfig, saveConfig } from './config'
+import { adminNodes, discoverNodes, nodeIps, resumeMeshTasks } from './admin'
+import { loadConfig, saveConfig } from './config'
 import { readMeta, validCoords } from './geo'
 import { withHubLock } from './locks'
-import { matchMeshNode, normalizeAsn } from './mesh'
-import { isId } from './protocol'
+import { normalizeAsn } from './mesh'
 import type { Config, MetaMap, Node } from './types'
 
 export function nodesMissingAsn(nodes: Node[], meta: MetaMap) {
@@ -25,12 +24,12 @@ export type AutoSyncResult = {
 
 const syncKey = 'hello-world:auto-sync'
 
-export function meshSyncSignature(nodes: Node[], port: number, meta: MetaMap) {
+export function meshSyncSignature(nodes: Node[], port: number, meta: MetaMap, suspendedJson = '{}') {
   const peers = nodes.map((node) => {
     const id = String(node.id)
     return [id, node.online, nodeIps(node), meta[id]?.meshPort] as const
   })
-  return JSON.stringify([port, peers.sort(([a], [b]) => a.localeCompare(b))])
+  return JSON.stringify([port, suspendedJson, peers.sort(([a], [b]) => a.localeCompare(b))])
 }
 
 async function fillMissingAsn(fleet: Node[], meta: MetaMap) {
@@ -66,45 +65,17 @@ async function fillMissingAsn(fleet: Node[], meta: MetaMap) {
   return { updated, patch: updated ? patch : undefined }
 }
 
-async function rescueProbeMappings(
-  fleet: Node[],
-  matched: Awaited<ReturnType<typeof provisionMesh>>['matchedByIp'],
-  mapping: Record<string, unknown>,
-) {
-  const hasMapping = (values: Record<string, unknown>, id: string, name: string) =>
-    isId(values[id]) || isId(values[name])
-  const candidates = matched.filter(({ task, targetId }) => {
-    const probe = { id: String(task.id), name: task.name }
-    if (hasMapping(mapping, probe.id, probe.name)) return false
-    const consumer = fleet.find((peer) => String(peer.id) !== String(targetId))
-    return consumer && String(matchMeshNode(probe, consumer, fleet, mapping)?.id) !== String(targetId)
-  })
-  if (!candidates.length) return
-  return saveConfig((site) => {
-    const next = jsonObject(site.meshProbeMappingJson)
-    let changed = false
-    for (const { task, targetId } of candidates) {
-      const id = String(task.id)
-      if (hasMapping(next, id, task.name)) continue
-      next[id] = String(targetId)
-      changed = true
-    }
-    return changed ? { meshProbeMappingJson: JSON.stringify(next) } : {}
-  })
-}
-
 export async function runAdminAutoSync(
   meta: MetaMap,
   port = 443,
   mapping: Record<string, unknown> = {},
+  suspendedJson = '{}',
 ): Promise<AutoSyncResult> {
   const work = async (): Promise<AutoSyncResult> => {
     const fleet = await adminNodes()
-    if (!fleet.length) return { asnUpdated: 0, meshCreated: 0, meshApplied: 0 }
-
     const [asn, mesh] = await Promise.allSettled([
       fillMissingAsn(fleet, meta),
-      provisionMesh(fleet, port, meta),
+      resumeMeshTasks(fleet, port, meta, mapping, suspendedJson, { automatic: true }),
     ])
     const failures: string[] = []
     let configPatch = asn.status === 'fulfilled' ? asn.value.patch : undefined
@@ -112,12 +83,7 @@ export async function runAdminAutoSync(
     if (mesh.status === 'rejected') failures.push(String(mesh.reason))
     else {
       failures.push(...mesh.value.failures)
-      try {
-        const patch = await rescueProbeMappings(fleet, mesh.value.matchedByIp, mapping)
-        if (patch && Object.keys(patch).length) configPatch = { ...configPatch, ...patch }
-      } catch (error) {
-        failures.push(String(error))
-      }
+      if (mesh.value.configPatch) configPatch = { ...configPatch, ...mesh.value.configPatch }
     }
     return {
       asnUpdated: asn.status === 'fulfilled' ? asn.value.updated : 0,

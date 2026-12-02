@@ -118,6 +118,7 @@ export function countryNameEn(code?: string) {
 export function cityNameEn(city?: string) {
   const label = city?.trim() ?? ''
   if (label === '自定义坐标') return 'Custom'
+  if (/^frankfurt\s+am\s+main\b/i.test(label)) return 'Frankfurt'
   const known = cityLabels.find(([pattern]) => pattern.test(label))?.[1][0]
   return known ?? (/\p{Script=Han}/u.test(label) ? (lookupCity(label)?.city ?? label) : label)
 }

@@ -311,6 +311,7 @@ export function App() {
       admin
         ? raw.nodes
         : raw.nodes.map((node) => {
+            if (!Object.hasOwn(preview, node.id)) return node
             const patch = preview[String(node.id)]
             if (!patch) return node
             const result = { ...node, ...patch, simulatedTraffic: true }
@@ -373,7 +374,9 @@ export function App() {
   })
   const [refresh, setRefresh] = useState(0)
   const [syncing, setSyncing] = useState(0)
-  const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' : undefined
+  const [syncFailed, setSyncFailed] = useState(false)
+  const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' :
+    syncFailed ? '自动同步未完成，请在主题工坊检查互测状态。' : undefined
   const syncedSignature = useRef<string | undefined>(undefined)
   const activeSync = useRef<Promise<void> | undefined>(undefined)
   const siteConfig = useMemo(
@@ -430,9 +433,16 @@ export function App() {
     syncSettings.current = siteConfig
   }, [siteConfig])
   const syncSignature =
-    admin && monitor.loaded && monitor.initial.site && nodes.length
-      ? meshSyncSignature(nodes, siteConfig.meshProbePort, syncMeta)
+    admin && monitor.loaded && monitor.initial.site && (nodes.length || siteConfig.meshSuspendedJson !== '{}')
+      ? meshSyncSignature(nodes, siteConfig.meshProbePort, syncMeta, siteConfig.meshSuspendedJson)
       : undefined
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) location.reload()
+    }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [])
   const acceptSitePatch = useCallback((patch: Partial<Config>) => {
     setSiteChange((current) => ({ ...current, ...patch }))
     setPrefs((current) => {
@@ -459,17 +469,23 @@ export function App() {
       await activeSync.current
       if (cancelled) return
       attempts++
-      const { nodeMetaJson, meshProbePort, meshProbeMappingJson } = syncSettings.current
+      const { nodeMetaJson, meshProbePort, meshProbeMappingJson, meshSuspendedJson } = syncSettings.current
       const retry = () => {
-        if (!cancelled && attempts < 3) timer = setTimeout(sync, attempts * 5_000)
+        if (cancelled) return
+        if (attempts < 3) timer = setTimeout(sync, attempts * 5_000)
+        else setSyncFailed(true)
       }
       setSyncing((count) => count + 1)
-      activeSync.current = runAdminAutoSync(readMeta(nodeMetaJson), meshProbePort, jsonObject(meshProbeMappingJson))
+      activeSync.current = runAdminAutoSync(readMeta(nodeMetaJson), meshProbePort, jsonObject(meshProbeMappingJson), meshSuspendedJson)
         .then((result) => {
+          if (!cancelled && !result.failures?.length) {
+            syncedSignature.current = result.configPatch?.meshSuspendedJson === undefined ? syncSignature :
+              meshSyncSignature(nodes, meshProbePort, readMeta(nodeMetaJson), result.configPatch.meshSuspendedJson)
+            setSyncFailed(false)
+          }
           if (result.configPatch) acceptSitePatch(result.configPatch)
           if (result.meshCreated > 0 || result.meshApplied > 0) setRefresh((value) => value + 1)
           if (result.failures?.length) retry()
-          else if (!cancelled) syncedSignature.current = syncSignature
         })
         .catch(retry)
         .finally(() => {
@@ -963,7 +979,18 @@ export function App() {
             close={closeStudio}
             patch={changeDraft}
             save={save}
-            reset={() => setDraft(selectConfig(defaults, admin ? 'site' : 'local'))}
+            reset={() => {
+              const values = selectConfig(defaults, admin ? 'site' : 'local')
+              delete values.meshSuspendedJson
+              setDraft(values)
+            }}
+            acceptSitePatch={(patch, keepPaused) => {
+              if (keepPaused && patch.meshSuspendedJson) {
+                syncedSignature.current = meshSyncSignature(nodes, siteConfig.meshProbePort, syncMeta, patch.meshSuspendedJson)
+              }
+              acceptSitePatch(patch)
+            }}
+            meshMapping={siteConfig.meshProbeMappingJson}
             onCalibrate={setCalibrate}
             refreshMesh={() => setRefresh((value) => value + 1)}
           />

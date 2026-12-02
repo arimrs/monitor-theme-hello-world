@@ -112,6 +112,12 @@ window.fetch = async (input, init) => {
   if (method !== 'GET') return Response.json({ error: 'Demo access is read-only' }, { status: 403 })
   if (path === '/api/me') return Response.json(me)
   if (path === '/api/nodes') return Response.json({ admin: false, ...snapshot() })
+  if (path === '/api/themes') {
+    return Response.json({ themes: [
+      { short: 'hello-world', name: 'Hello World', selected: true, builtin: false },
+      { short: 'default', name: 'Hub Default', selected: false, builtin: true },
+    ] })
+  }
   if (path === '/api/themes/hello-world/config') return Response.json(config)
   if (path === '/api/ping-tasks') return Response.json({ tasks: [] })
   const id = Number(/^\/api\/nodes\/(\d+)\/metrics$/.exec(path)?.[1])

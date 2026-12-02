@@ -239,7 +239,12 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .globe-controls .icon-button { min-width: 27px; padding: 4px; }
 .stage-tools .mode-select { min-height: 32px; font-size: 11px; padding-block: 4px; }
 .stage-bottom { grid-row: 3; display: grid; align-items: end; color: var(--muted); }
-.stage-foot { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.stage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.map-legend { display: inline-flex; align-items: center; gap: 9px; padding: 5px 8px; color: var(--ink); font-size: 10px; line-height: 1.35; }
+.map-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.map-legend i { flex: none; width: 7px; height: 7px; }
+.legend-node { border-radius: 50%; background: var(--green); outline: 1px solid var(--green); outline-offset: 1px; }
+.legend-endpoint { border: 1px solid var(--muted); transform: rotate(45deg); }
 .stage-key { display: grid; gap: 6px; font: 10px/1.3 var(--mono); }
 .stage-key > div, .stage-key > div span { display: flex; align-items: center; gap: 7px; }
 .stage-key > div span { gap: 4px; font-size: 9px; }
@@ -394,7 +399,7 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .node-speed svg, .table-dual svg { color: var(--cyan); }
 .node-speed b, .quota b { color: var(--ink); font-family: var(--mono); font-weight: 400; }
 .quota { margin-top: 9px; }
-.quota > div:first-child { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 4px; color: var(--muted); font-size: 10px; }
+.quota > div:first-child { display: flex; flex-wrap: wrap; gap: 3px 8px; justify-content: space-between; margin-bottom: 4px; color: var(--muted); font-size: 10px; }
 .node-finance { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
 .finance-price, .finance-dates, .finance-progress, .finance-left { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
 .finance-price > span:first-child { font-weight: 720; }
@@ -545,6 +550,8 @@ input { accent-color: var(--accent); }
 .mesh-port { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; color: var(--muted); }
 form.mesh-port .control { max-width: 110px; }
 .mesh-port + .mesh-port { margin-top: 9px; }
+.mesh-hosting .theme-picker { max-width: 100%; min-width: 0; }
+.mesh-hosting button { white-space: normal; }
 .mesh-port label .control { width: 70px; margin-left: 6px; }
 .task-preview { padding-top: 10px; color: var(--muted); }
 .task-preview > div { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 5px 0; font-size: 11px; overflow-wrap: anywhere; }
@@ -811,7 +818,7 @@ form.mesh-port .control { max-width: 110px; }
 .telemetry-deck header strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
 .deck-live,.deck-health {white-space:nowrap;font-size:11px}
 .deck-live::before {content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:#35c99b;box-shadow:0 0 8px #35c99b80}
-.deck-health,.detour-pill {padding:4px 9px;border-radius:20px;color:var(--accent-ink);background:var(--accent-soft)}
+.deck-health {padding:4px 9px;border-radius:20px;color:var(--accent-ink);background:var(--accent-soft)}
 .deck-health,.stage-foot .node-picker {margin-left:auto}
 .deck-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:8px;flex:1}
 .deck-grid article {display:flex;flex-direction:column;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--surface-solid) 40%,transparent);min-width:0;padding:12px 14px;font-variant-numeric:tabular-nums}
@@ -819,8 +826,7 @@ form.mesh-port .control { max-width: 110px; }
 .deck-grid article span {display:flex;align-items:center;gap:7px;color:var(--secondary);font-size:12px}
 .deck-grid article svg {color:var(--accent-ink)}
 .deck-grid article b {font:600 clamp(16px,1.6vw,24px)/1.2 var(--mono);letter-spacing:-.055em}
-.deck-grid article small,.deck-grid em,.detour-pill {font-size:11px;color:var(--muted);font-style:normal}
-.detour-pill {flex:none;white-space:nowrap}
+.deck-grid article small,.deck-grid em {font-size:11px;color:var(--muted);font-style:normal}
 .deck-grid em {color:var(--accent-ink)}
 .hero-split.deck-only {grid-template-columns:1fr}
 .deck-only .deck-grid {grid-template-columns:repeat(4,minmax(0,1fr))}

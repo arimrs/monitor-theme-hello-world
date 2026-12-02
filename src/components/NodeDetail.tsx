@@ -95,13 +95,13 @@ export function NodeDetail({
             {location && <small className="geo-label" title={location}>{location}</small>}
           </div>
         </div>
-        <div className="detail-actions">
-          {quick && (
+        {quick && (
+          <div className="detail-actions">
             <button className="control" onClick={onPage}>
               完整详情 <ArrowUpRight size={15} />
             </button>
-          )}
-        </div>
+          </div>
+        )}
         {(remark || peer.org) && <p>{[remark, peer.org].filter(Boolean).join(' · ')}</p>}
       </Glass>
       <div className="detail-facts">

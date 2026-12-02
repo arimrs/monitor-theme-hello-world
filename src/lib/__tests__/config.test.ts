@@ -9,6 +9,7 @@ import {
   initialConfig,
   loadConfig,
   localPrefs,
+  parseMeshSuspension,
   resolveTone,
   saveConfig,
   saveLocal,
@@ -26,8 +27,9 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(defaults.accentPreset, 'glacier')
   assert.equal(defaults.auroraPreset, 'obsidian')
   assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
-  assert.equal(fields.length, 41)
+  assert.equal(fields.length, 42)
   assert.equal(defaults.meshProbePort, 443)
+  assert.equal(defaults.meshSuspendedJson, '{}')
   assert.equal(defaults.trafficLedgerJson, '{}')
   assert.equal(defaults.routeHopsJson, '{}')
   assert.equal(defaults.cardLatencyRulesText, '')
@@ -40,7 +42,10 @@ test('billing is private by default and only Hub config can grant public visibil
   assert.equal(defaults.showFinanceBar, true)
   assert.equal(defaults.publicShowFinance, false)
   assert.equal(defaults.publicShowExpiry, false)
-  const forged = { showFinanceBar: false, publicShowFinance: true, publicShowExpiry: true, globeAutoRotate: true }
+  const forged = {
+    showFinanceBar: false, publicShowFinance: true, publicShowExpiry: true, globeAutoRotate: true,
+    meshSuspendedJson: '{"paused":true,"reason":"manual","tasks":{"7":[1]}}',
+  }
   const cache = new Map([[storageKey, JSON.stringify(forged)], ['hello-world:last-site', JSON.stringify(forged)]])
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', {
@@ -59,12 +64,31 @@ test('billing is private by default and only Hub config can grant public visibil
   })
   saveLocal(forged)
   assert.deepEqual(JSON.parse(cache.get(storageKey)!), { globeAutoRotate: true })
-  t.mock.method(globalThis, 'fetch', async () => new Response('{"publicShowExpiry":true,"showFinanceBar":false}'))
+  const suspension = '{"paused":true,"reason":"theme-switch","tasks":{"8":[2]}}'
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    publicShowExpiry: true, showFinanceBar: false, meshSuspendedJson: suspension,
+  }))
   const { site, config } = await loadConfig()
   assert.equal(config.publicShowFinance, false)
   assert.equal(config.publicShowExpiry, true)
   assert.equal(config.showFinanceBar, false)
+  assert.equal(config.meshSuspendedJson, suspension)
   assert.equal(applyConfigPatch(site, { publicShowFinance: true }).publicShowFinance, true)
+})
+
+test('suspension accepts only positive safe integer task and node IDs with no prototype keys', () => {
+  assert.deepEqual(parseMeshSuspension('{"paused":true,"reason":"manual","tasks":{"12":[1,1,2]}}'), {
+    paused: true, reason: 'manual', tasks: { 12: [1, 2] },
+  })
+  for (const tasks of ['[]', 'null', '{"__proto__":[1]}', '{"constructor":[1]}', '{"01":[1]}',
+    '{"0":[1]}', '{"-1":[1]}', '{"9007199254740992":[1]}', '{"1":[9007199254740992]}',
+    '{"1":[0]}', '{"1":[1.5]}', '{"1":["2"]}', '{"1":{"0":2}}']) {
+    assert.equal(parseMeshSuspension(`{"paused":true,"reason":"theme-switch","tasks":${tasks}}`), undefined)
+  }
+  for (const value of ['{}', 'unreadable', '{"paused":"true","reason":"manual","tasks":{}}',
+    '{"paused":true,"reason":"arbitrary","tasks":{}}', '{"paused":true,"reason":"manual","tasks":{},"__proto__":{}}']) {
+    assert.equal(parseMeshSuspension(value), undefined)
+  }
 })
 
 test('schema rejects malformed defaults, ranges, duplicated keys and unsupported fields', () => {

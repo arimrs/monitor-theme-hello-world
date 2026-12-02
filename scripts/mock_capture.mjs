@@ -57,6 +57,11 @@ let site = {
   themeMode: 'dark', nodeMetaJson: JSON.stringify(meta), exchangeRatesJson: '{"USD":7.15}',
   routeHopsJson: JSON.stringify({ '10-15': routeHops }),
 }
+let selectedTheme = 'hello-world'
+const meshTasks = nodes.map(({ id }) => ({
+  id, name: '[MESH] dst:' + id, target: 'relay.example:443', interval: 60, auto_join: false,
+  nodes: nodes.filter((node) => node.id !== id).map((node) => node.id),
+}))
 const routeRtt = [
   [0, 237, 149, 194, 208, 154, 91, 94, 12], [236, 0, 111, 66, 52, 108, 189, 196, 228],
   [150, 113, 0, 174, 155, 8, 72, 230, 161], [193, 65, 172, 0, 28, 180, 218, 222, 187],
@@ -142,7 +147,41 @@ async function fixture({ admin = false, touch = false } = {}) {
     if (!path.startsWith('/api/')) return route.continue()
     if (path === '/api/me') return route.fulfill({ json: { authed: admin, site_name: 'Hello World Demo', public_page: true, history_days: 7 } })
     if (path === '/api/nodes') return route.fulfill({ json: { admin, nodes } })
-    if (path === '/api/ping-tasks') return route.fulfill({ json: { tasks: [] } })
+    if (path === '/api/themes') {
+      assert.equal(admin, true)
+      return route.fulfill({ json: { themes: [
+        { name: 'Hello World', short: 'hello-world', selected: selectedTheme === 'hello-world' },
+        { name: 'Hub Default', short: 'default', selected: selectedTheme === 'default', builtin: true },
+      ] } })
+    }
+    if (path === '/api/settings' && request.method() === 'PUT') {
+      assert.equal(admin, true)
+      selectedTheme = request.postDataJSON().theme
+      return route.fulfill({ json: { ok: true } })
+    }
+    if (path === '/api/ping-tasks') {
+      assert.equal(admin, true)
+      if (request.method() === 'POST') {
+        const { id, nodes, auto_join, base } = request.postDataJSON()
+        const task = meshTasks.find((task) => task.id === id)
+        assert.deepEqual(base, task.nodes)
+        Object.assign(task, { nodes, auto_join })
+        return route.fulfill({ json: { id } })
+      }
+      return route.fulfill({ json: { tasks: meshTasks } })
+    }
+    const assignment = /^\/api\/nodes\/(\d+)\/ping-tasks$/.exec(path)
+    if (assignment && request.method() === 'PUT') {
+      assert.equal(admin, true)
+      const id = Number(assignment[1])
+      const { tasks, base } = request.postDataJSON()
+      assert.deepEqual(base, meshTasks.filter(({ nodes }) => nodes.includes(id)).map(({ id }) => id))
+      for (const task of meshTasks) {
+        task.nodes = task.nodes.filter((node) => node !== id)
+        if (tasks.includes(task.id)) task.nodes.push(id)
+      }
+      return route.fulfill({ status: 204 })
+    }
     if (path === '/api/themes/hello-world/config') {
       if (request.method() === 'PUT') {
         assert.equal(admin, true)
@@ -182,8 +221,8 @@ async function fixture({ admin = false, touch = false } = {}) {
       const [x, y, radius, start, end] = args
       if (!this.canvas.isConnected && radius > 30 && start === 0 && end === Math.PI * 2) sample.radius = radius
       if (this.canvas.matches('.globe canvas')) {
-        if ([1.6, 1.8, 10, 15].includes(radius)) sample.dots.push({ x, y, radius })
-        if ((radius === 1.35 || radius === 2) && sample.frames.at(-1)?.frame !== sample.frame) {
+        if ([1.4, 10, 15].includes(radius)) sample.dots.push({ x, y, radius })
+        if ((radius === 6.2 || radius === 8) && sample.frames.at(-1)?.frame !== sample.frame) {
           sample.frames.push({ x, y, time: sample.tick, frame: sample.frame, radius: sample.radius })
           if (sample.frames.length > 300) sample.frames.shift()
         }
@@ -310,20 +349,18 @@ async function checkDock(page, { mobile = false, pair = true } = {}) {
   else if (pair) assert.ok(layout.cardHeight <= 185, `Desktop pair inspector is ${layout.cardHeight}px tall`)
 }
 
-function checkZoomedLabels({ labels, dots, texts }, mode) {
-  const waypoints = dots.filter(({ radius }) => radius === 1.6)
-  assert.equal(waypoints.length, 3, `${mode}: expected three transit dots`)
+function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
+  const waypoints = endpoints.filter(({ radius }) => radius === 3.6)
+  assert.equal(waypoints.length, 3, `${mode}: expected three passive transit waypoints`)
   const captions = texts.map(({ text }) => text)
-  for (const name of ['Seattle 21ms', 'Chicago 133ms', 'New York 206ms', 'SJC', 'LAX', 'NYC', 'EWR']) {
-    assert.ok(captions.some((label) => label === name || label.startsWith(name + ' · ')), `${mode}: missing ${name}: ${captions}`)
+  for (const name of ['via Seattle', 'via Chicago', 'via New York', 'SJC', 'LAX', 'NYC', 'EWR']) {
+    assert.ok(captions.includes(name), `${mode}: missing ${name}: ${captions}`)
   }
-  assert.ok(texts.some(({ font }) => font.includes('9.5px "Inter Variable"')), `${mode}: no reference city labels`)
+  assert.ok(endpoints.some(({ radius, box }) => radius === 1.4 && box), `${mode}: no reference city labels`)
   assert.equal(labels.filter(({ height }) => height === 20).length, 1, `${mode}: missing selected latency pill`)
   const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-  const markers = dots.map(({ x, y, radius }) => {
-    const r = radius === 1.6 ? 4.8 : radius
-    return { x: x - r, y: y - r, width: r * 2, height: r * 2 }
-  })
+  const markers = [...dots, ...waypoints].map(({ x, y, radius }) =>
+    ({ x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 }))
   labels.forEach((box, index) => {
     assert.ok(![...markers, ...labels.slice(index + 1)].some((other) => overlaps(box, other)),
       `${mode}: overlapping canvas label at ${JSON.stringify(box)}`)
@@ -354,11 +391,40 @@ async function zoomedCaptures(page) {
       return arcs.length === 1 && arcs[0].link.key === JSON.stringify(['10', '15'])
     })
     assert.ok((await camera(page)).zoom >= 2.2)
-    checkZoomedLabels(await page.evaluate(() => window.globeSample), mode)
+    checkZoomedLabels(await page.evaluate(() => ({ ...window.globeSample, endpoints: window.globeRefs().hits.endpoints })), mode)
+    await checkPassiveEndpoints(page)
     await checkDock(page)
     await capture(page, join(qa, path))
+    await page.getByRole('button', { name: '浅色', exact: true }).click()
+    await capture(page, join(qa, path.replace('.png', '-light.png')))
+    await page.getByRole('button', { name: '深色', exact: true }).click()
     await inspector.getByRole('button', { name: '解除固定 (Esc)' }).click()
     await page.getByRole('button', { name: '重置视角' }).click()
+  }
+}
+
+async function checkPassiveEndpoints(page) {
+  const canvas = page.locator('.globe canvas')
+  const points = await canvas.evaluate((canvas) => {
+    const bounds = canvas.getBoundingClientRect()
+    const { beacons, endpoints } = window.globeRefs().hits
+    const available = ({ x, y }) => document.elementFromPoint(bounds.x + x, bounds.y + y) === canvas &&
+      beacons.every((node) => Math.hypot(x - node.x, y - node.y) > 15 && (!node.label ||
+        x < node.label.x || x > node.label.x + node.label.width || y < node.label.y || y > node.label.y + node.label.height))
+    const waypoint = endpoints.find((point) => point.radius === 3.6 && point.box && available(point))
+    const city = endpoints.find(({ radius, box }) => radius === 1.4 && box && available({ x: box.x + 2, y: box.y + 2 }))
+    return [waypoint, waypoint?.box && { x: waypoint.box.x + 2, y: waypoint.box.y + 2 }, city?.box && { x: city.box.x + 2, y: city.box.y + 2 }]
+      .map((point) => point && { x: point.x + bounds.x, y: point.y + bounds.y })
+  })
+  assert.ok(points.every(Boolean), 'Expected an exposed transit diamond, transit tag and reference city label')
+  const inspector = page.getByLabel('点对点遥测')
+  const before = await inspector.innerText()
+  for (const { x, y } of points) {
+    await page.mouse.move(x, y)
+    assert.equal(await canvas.evaluate((element) => getComputedStyle(element).cursor), 'grab')
+    assert.equal(await page.locator('.globe-tooltip').count(), 0)
+    await page.mouse.click(x, y)
+    assert.equal(await inspector.innerText(), before)
   }
 }
 
@@ -366,7 +432,7 @@ async function canvasClick(page, type, double = false) {
   const canvas = page.locator('.globe canvas')
   const point = await canvas.evaluate((canvas, type) => {
     const box = canvas.getBoundingClientRect()
-    const { beacons, arcs } = window.globeRefs().hits
+    const { beacons, endpoints, arcs } = window.globeRefs().hits
     const candidates = type === 'beacon' ? beacons : type === 'arc'
       ? arcs.flatMap(({ points }) => points.slice(4, -4))
       : [0.26, 0.73].flatMap((x) => [0.3, 0.68, 0.8].map((y) => ({ x: x * box.width, y: y * box.height })))
@@ -378,6 +444,10 @@ async function canvasClick(page, type, double = false) {
           const label = p.label
           return Math.hypot(x - p.x, y - p.y) > 20 && (!label ||
             x < label.x - 4 || x > label.x + label.width + 4 || y < label.y - 4 || y > label.y + label.height + 4)
+        })) && (type === 'beacon' || endpoints.every((p) => {
+          const label = p.box
+          return Math.hypot(x - p.x, y - p.y) > 12 && (!label ||
+            x < label.x || x > label.x + label.width || y < label.y || y > label.y + label.height)
         })) && (type !== 'empty' || arcs.every(({ points }) =>
           points.every((p) => !p || Math.hypot(x - p.x, y - p.y) > 30),
         ))
@@ -578,7 +648,8 @@ try {
   await guest.getByLabel('定位节点').selectOption('8')
   await guest.locator('.pin-banner').waitFor()
   await guest.getByRole('button', { name: '2D 互联地图' }).click()
-  await guest.locator('.detour-pill').waitFor()
+  await guest.locator('.map-legend').getByText('端点 · 不可点击').waitFor()
+  await guest.waitForFunction(() => window.globeRefs().hits?.arcs.length >= 1)
   await guest.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
   await capture(guest, 'docs/preview-2d.png')
   await zoomedCaptures(guest)
@@ -610,6 +681,29 @@ try {
   await admin.getByLabel(/对访客显示到期与剩余时间/).uncheck()
   await admin.getByRole('button', { name: '保存到站点配置 (Hub)' }).click()
   await admin.getByText('已保存到站点配置').waitFor()
+  await admin.getByRole('button', { name: '地球与互联', exact: true }).click()
+  await admin.getByRole('heading', { name: '主题切换与互测托管' }).waitFor()
+  await admin.getByRole('button', { name: '暂停本主题全部互测' }).click()
+  await admin.getByText('已暂停 9 个互测任务', { exact: true }).waitFor()
+  assert.ok(meshTasks.every(({ nodes }) => !nodes.length))
+  assert.equal(JSON.parse(site.meshSuspendedJson).reason, 'manual')
+  await admin.getByRole('button', { name: '立即恢复本主题互测' }).click()
+  await admin.getByText('运行中', { exact: true }).waitFor()
+  assert.ok(meshTasks.every(({ nodes }) => nodes.length === 8))
+  await admin.getByLabel('目标 Hub 主题').selectOption('default')
+  await Promise.all([admin.waitForNavigation(), admin.getByRole('button', { name: '取消本主题互测并切换主题' }).click()])
+  assert.equal(selectedTheme, 'default')
+  assert.ok(meshTasks.every(({ nodes }) => !nodes.length))
+  assert.equal(JSON.parse(site.meshSuspendedJson).reason, 'theme-switch')
+  await admin.evaluate(() => fetch('/api/settings', {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'hello-world' }),
+  }).then((response) => response.json()))
+  await Promise.all([
+    admin.waitForResponse((response) => response.url().endsWith('/api/themes/hello-world/config') &&
+      response.request().method() === 'PUT' && !response.request().postDataJSON().meshSuspendedJson),
+    openFleet(admin),
+  ])
+  assert.ok(meshTasks.every(({ nodes }) => nodes.length === 8))
   await adminContext.close()
   await guestContext.close()
 
@@ -655,6 +749,10 @@ try {
   })
   await checkDock(phone, { mobile: true })
   await capture(phone, join(qa, 'mobile-selected-pair.png'))
+  await phone.getByRole('button', { name: '切换亮暗色调' }).click()
+  await phone.getByRole('button', { name: '2D 互联地图' }).click()
+  await checkWidth(phone)
+  await capture(phone, join(qa, 'mobile-selected-pair-2d-light.png'))
   await phone.getByLabel('点对点遥测').getByRole('button', { name: '解除固定 (Esc)' }).click()
   await phone.getByLabel('点对点遥测').waitFor({ state: 'hidden' })
   await phone.getByRole('button', { name: '表格视图' }).click()

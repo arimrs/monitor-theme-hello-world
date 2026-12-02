@@ -18,6 +18,7 @@ export class HttpError extends Error {
 }
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  if (!init?.signal) return withTimeout(15_000, (signal) => api<T>(url, { ...init, signal }))
   let response: Response
   try {
     response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init })
