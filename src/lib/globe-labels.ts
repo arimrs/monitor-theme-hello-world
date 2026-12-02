@@ -22,6 +22,7 @@ export function placeLabel(
   safe: LabelBox,
   labelled: LabelBox[],
   accepts?: (box: LabelBox) => boolean,
+  gap = 6,
 ) {
   if (size.width > safe.width || size.height > safe.height) return
   for (const { x, y } of candidates) {
@@ -30,7 +31,7 @@ export function placeLabel(
       x: Math.max(safe.x, Math.min(safe.x + safe.width - size.width, Math.round(x))),
       y: Math.max(safe.y, Math.min(safe.y + safe.height - size.height, Math.round(y))),
     }
-    if (!clearSpace(box, labelled) || (accepts && !accepts(box))) continue
+    if (!clearSpace(box, labelled, gap) || (accepts && !accepts(box))) continue
     labelled.push(box)
     return box
   }

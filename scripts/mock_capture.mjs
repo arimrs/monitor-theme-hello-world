@@ -358,6 +358,8 @@ function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
   }
   assert.ok(endpoints.some(({ radius, box }) => radius === 1.4 && box), `${mode}: no reference city labels`)
   assert.equal(labels.filter(({ height }) => height === 20).length, 1, `${mode}: missing selected latency pill`)
+  assert.equal(captions.filter((text) => /^AS\d+⇄AS\d+ · \d+(?:\.\d+)? ms$/.test(text)).length, 1,
+    `${mode}: missing selected ASN pair`)
   const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
   const markers = [...dots, ...waypoints].map(({ x, y, radius }) =>
     ({ x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 }))
@@ -365,6 +367,31 @@ function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
     assert.ok(![...markers, ...labels.slice(index + 1)].some((other) => overlaps(box, other)),
       `${mode}: overlapping canvas label at ${JSON.stringify(box)}`)
   })
+}
+
+async function captureLightFan(page) {
+  await page.getByRole('button', { name: '浅色', exact: true }).click()
+  await page.getByRole('button', { name: '3D 光栅地球' }).click()
+  await page.getByLabel('定位节点').selectOption('8')
+  await page.waitForFunction(() => Math.abs(window.globeRefs().camera.lon - 4.9) < 1e-6)
+  assert.equal(await page.getByRole('button', { name: '聚焦扇出' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('.pair-telemetry').count(), 0)
+  await page.mouse.move(0, 0)
+  await checkDock(page, { pair: false })
+  const { captions, arcs, endpoints } = await page.evaluate(() => ({
+    captions: window.globeSample.texts.map(({ text }) => text),
+    ...window.globeRefs().hits,
+  }))
+  assert.ok(arcs.length >= 8, 'Expected a dense fanout from the focused fixture node')
+  assert.ok(endpoints.every(({ radius }) => radius !== 3.6))
+  assert.ok(captions.every((text) => !text.startsWith('via ')))
+  const pills = captions.filter((text) => text.endsWith(' ms'))
+  assert.ok(pills.length > 0 && pills.length <= 5 && pills.every((text) => /^\d+(?:\.\d+)? ms$/.test(text)),
+    `Expected up to five compact fanout pills: ${pills}`)
+  await capture(page, join(qa, 'desktop-3d-fan-light.png'))
+  await page.getByRole('button', { name: '深色', exact: true }).click()
+  await page.locator('.peering-card').getByRole('button', { name: '解除固定 (Esc)' }).click()
+  await page.getByRole('button', { name: '重置视角' }).click()
 }
 
 async function zoomedCaptures(page) {
@@ -652,6 +679,7 @@ try {
   await guest.waitForFunction(() => window.globeRefs().hits?.arcs.length >= 1)
   await guest.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
   await capture(guest, 'docs/preview-2d.png')
+  await captureLightFan(guest)
   await zoomedCaptures(guest)
 
   const { context: adminContext, page: admin } = await fixture({ admin: true })

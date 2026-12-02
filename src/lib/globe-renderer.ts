@@ -38,6 +38,7 @@ export type View = {
   focus?: string
   detailed?: boolean
   hover?: string
+  pair?: string
   motion: boolean
   showAsn: boolean
   interactive?: boolean
@@ -48,18 +49,18 @@ export type View = {
 const rad = Math.PI / 180
 const tau = Math.PI * 2
 const tones: Record<string, string> = {
-  green: '#22f3a8',
-  cyan: '#38e0ff',
-  amber: '#ffb84d',
-  rose: '#ff6ca8',
-  red: '#ff4d6d',
+  green: '#5ee0b1',
+  cyan: '#7dd3fc',
+  amber: '#f5ba62',
+  rose: '#f59ab6',
+  red: '#fb7185',
 }
-const darkTones: Record<string, string> = {
-  green: '#007253',
+const lightTones: Record<string, string> = {
+  green: '#047857',
   cyan: '#0369a1',
   amber: '#b45309',
-  rose: '#be185d',
-  red: '#be123c',
+  rose: '#be123c',
+  red: '#dc2626',
 }
 
 const arcCache = new WeakMap<Geo, WeakMap<Geo, Vector[]>>()
@@ -232,44 +233,19 @@ function drawEarth(
           .translate([cx, cy + view.lat * mapScale(view)])
       : geoOrthographic().rotate([-view.lon, -view.lat]).scale(radius).translate([cx, cy])
     const path = geoPath(projection.precision(moving ? 1.2 : 0.45), g)
-    if (!flat) {
-      const halo = g.createRadialGradient(cx, cy, radius * 0.98, cx, cy, radius * 1.16)
-      halo.addColorStop(0, raster || atmosphere ? '#67e8f9dd' : '#74deffc0')
-      halo.addColorStop(0.16, raster || atmosphere ? '#38bdf874' : '#2bbafa60')
-      halo.addColorStop(0.5, '#359bd21d')
-      halo.addColorStop(1, '#219ced00')
-      g.fillStyle = halo
-      disc(g, cx, cy, radius * 1.16)
-      const ocean = g.createRadialGradient(cx - radius * 0.46, cy - radius * 0.54, 0, cx, cy, radius * 1.05)
-      if (raster) {
-        ocean.addColorStop(0, light ? '#d4ecf7' : '#09172a')
-        ocean.addColorStop(1, light ? '#9ecbe0' : '#050d1a')
-      } else {
-        ocean.addColorStop(0, light ? '#b4e6f1' : atmosphere ? '#3589ac' : '#538fae')
-        ocean.addColorStop(0.48, light ? '#80b6d0' : '#20557b')
-        ocean.addColorStop(0.82, light ? '#4883a6' : '#122f51')
-        ocean.addColorStop(0.96, light ? '#619ab9' : '#1b5274')
-        ocean.addColorStop(1, '#9cefff')
-      }
-      g.fillStyle = ocean
-      disc(g, cx, cy, radius)
-    }
+    const ocean = flat
+      ? g.createLinearGradient(0, 0, width, height)
+      : g.createRadialGradient(cx - radius * 0.4, cy - radius * 0.48, 0, cx, cy, radius)
+    ocean.addColorStop(0, light ? '#dbe7f2' : '#0d1726')
+    ocean.addColorStop(1, light ? '#c4d7e8' : '#080f1a')
+    g.fillStyle = ocean
+    if (flat) g.fillRect(0, 0, width, height)
+    else disc(g, cx, cy, radius)
+
     const land = g.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
-    if (flat) {
-      land.addColorStop(0, light ? '#b5cdd3' : '#486073')
-      land.addColorStop(1, light ? '#91acba' : '#2c465b')
-    } else if (raster) {
-      land.addColorStop(0, light ? '#48829b' : '#194863')
-      land.addColorStop(1, light ? '#2d5e76' : '#103149')
-    } else {
-      land.addColorStop(0, atmosphere ? '#9bc9a1' : '#b8e8ed')
-      land.addColorStop(0.42, atmosphere ? '#5d9f8d' : '#74b4c7')
-      land.addColorStop(0.73, atmosphere ? '#315f65' : '#427d9b')
-      land.addColorStop(1, '#1d4057')
-    }
+    land.addColorStop(0, light ? '#7c95ac' : '#2b425a')
+    land.addColorStop(1, light ? '#6f89a1' : '#253950')
     g.fillStyle = land
-    g.strokeStyle = flat ? (light ? '#7291a0' : '#85adbe') : '#b7edf1bd'
-    g.lineWidth = flat ? 0.65 : 0.85
     g.beginPath()
     path(geography)
     g.fill()
@@ -278,8 +254,8 @@ function drawEarth(
       if (!atmosphere) {
         g.clip()
         g.globalCompositeOperation = 'soft-light'
-        g.globalAlpha = 0.55
-      } else g.globalAlpha = 0.9
+        g.globalAlpha = 0.28
+      } else g.globalAlpha = 1
       g.drawImage(
         shadedEarth(texture, view.lon, view.lat, radius * 2, view.dpr, moving),
         cx - radius,
@@ -289,26 +265,19 @@ function drawEarth(
       )
       g.restore()
     }
-    if (atmosphere) {
-      g.strokeStyle = light ? '#1c425c80' : '#d9f9ef99'
-      g.lineWidth = 0.95
-    } else if (raster) {
-      g.strokeStyle = light ? '#16425b' : '#67e8f9cc'
-      g.lineWidth = 1.05
-    }
+    g.strokeStyle = atmosphere && texture
+      ? (light ? '#18364d80' : '#b9d1e073')
+      : (light ? '#556f87' : '#456687')
+    g.lineWidth = flat ? 0.65 : 0.8
     g.stroke()
-    g.strokeStyle = light ? '#2c536624' : raster ? '#7dd3fc33' : '#b4dfee26'
+    g.strokeStyle = light ? '#253e592b' : '#aec9e126'
     g.lineWidth = 0.55
     g.beginPath()
     path(gridLines)
     g.stroke()
     if (raster && view.zoom < 1.35) {
-      g.fillStyle = light ? '#0c3b52' : '#8efaff'
-      const dotRadius = 1.25
-      if (light) {
-        g.strokeStyle = '#e0f7ff'
-        g.lineWidth = 0.55
-      }
+      g.fillStyle = light ? '#213d5940' : '#aec9e138'
+      const dotRadius = 0.7
       g.beginPath()
       for (let i = 0; i < worldDotVectors.length; i++) {
         const v = worldDotVectors[i]
@@ -320,56 +289,25 @@ function drawEarth(
         g.arc(px, py, dotRadius, 0, tau)
       }
       g.fill()
-      if (light) g.stroke()
-    }
-    if (raster) {
-      g.save()
-      g.beginPath()
-      g.arc(cx, cy, radius, 0, tau)
-      g.clip()
-      g.fillStyle = light ? '#16384d14' : '#020a1622'
-      for (let y = Math.max(0, cy - radius); y < Math.min(height, cy + radius); y += 3.5)
-        g.fillRect(cx - radius, y, radius * 2, 0.8)
-      g.restore()
     }
     if (!flat) {
-      if (!raster) {
-        const shade = g.createLinearGradient(cx - radius, cy - radius * 0.3, cx + radius * 0.8, cy + radius * 0.6)
-        shade.addColorStop(0, '#daf7ff16')
-        if (atmosphere) {
-          shade.addColorStop(0.62, '#06152c00')
-          shade.addColorStop(0.86, '#05132652')
-          shade.addColorStop(1, '#04102078')
-        } else {
-          shade.addColorStop(0.53, '#071f3e00')
-          shade.addColorStop(0.9, '#071e3f40')
-          shade.addColorStop(1, '#04183090')
-        }
+      if (!atmosphere || !texture) {
+        const shade = g.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
+        shade.addColorStop(0, '#ffffff14')
+        shade.addColorStop(0.52, '#0f172a00')
+        shade.addColorStop(1, light ? '#0f172a22' : '#05081060')
         g.fillStyle = shade
         disc(g, cx, cy, radius)
       }
-      const rim = g.createRadialGradient(cx, cy, radius * 0.91, cx, cy, radius)
-      rim.addColorStop(0, '#a9edff00')
-      rim.addColorStop(0.76, '#60dae321')
-      rim.addColorStop(1, raster || atmosphere ? (light ? '#38bdf899' : '#67e8f9c4') : '#b0f7ffc4')
-      g.fillStyle = rim
-      disc(g, cx, cy, radius)
-      g.strokeStyle = raster || atmosphere ? (light ? '#38bdf8' : '#67e8f9') : '#b3f4ff'
-      g.lineWidth = 1.25
+      g.strokeStyle = light ? 'rgba(15, 23, 42, 0.16)' : '#92acc54d'
+      g.lineWidth = 1
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)
       g.stroke()
-      if (mode === 'liquid-globe') {
-        g.strokeStyle = '#edffffa1'
-        g.lineWidth = 1.7
-        g.beginPath()
-        g.arc(cx, cy, radius - 4, 3.58, 4.65)
-        g.stroke()
-      }
     } else if (view.zoom < 1.35) {
       g.font = '600 9px "JetBrains Mono Variable", "Inter Variable", monospace'
       g.textAlign = 'center'
-      g.fillStyle = light ? '#466171' : '#9ab4c4'
+      g.fillStyle = light ? '#283e55' : '#a5b8cc'
       for (const [name, lng, lat] of [
         ['NORTH AMERICA', -104, 46],
         ['SOUTH AMERICA', -61, -18],
@@ -441,32 +379,33 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   const bottomSafe = view.bottomSafe ?? 44
   const safe = { x: 6, y: topSafe, width: width - 12, height: height - topSafe - bottomSafe }
   const contrast = light ? '#ffffff' : '#040d1a'
-  const tagFill = light ? '#ffffff' : '#0b1829'
-  const tagBorder = light ? '#64748b80' : '#7dd3fc66'
+  const tagFill = light ? '#ffffff' : '#151b26'
+  const tagBorder = light ? '#0f172a3d' : '#ffffff2e'
   const tagInk = light ? '#0f172a' : '#f8fafc'
-  const passiveInk = light ? '#3e555f' : '#b4c5d0'
+  const passiveInk = light ? '#33475b' : '#b4c5d0'
+  const activeRoute = view.hover ?? view.pair
 
   const routes = data.links.flatMap((link) => {
     if (!link.sourceGeo || !link.targetGeo) return []
     const sourceId = String(link.source.id)
     const targetId = String(link.target.id)
-    const hovered = view.hover === link.key
+    const active = activeRoute === link.key
     const focused = view.focus === sourceId || view.focus === targetId
-    if (view.focus && !focused && !hovered) return []
+    if (view.focus && !focused && !active) return []
     const tone = latencyColor(link.probe.latest, link.probe.loss)
     return [{
-      link, sourceId, targetId, hovered, focused, tone,
+      link, sourceId, targetId, active, tone,
       source: link.sourceGeo, target: link.targetGeo,
       trace: data.routes?.get(link.key),
-      color: (light ? darkTones : tones)[tone],
+      color: (light ? lightTones : tones)[tone],
     }]
   })
-  // The hovered route is painted above the network and is the sole source of transit waypoints.
-  routes.sort((a, b) => Number(a.hovered) - Number(b.hovered))
+  // Paint the active route above the network and use only its trace for transit markers.
+  routes.sort((a, b) => Number(a.active) - Number(b.active))
   const seenCities = new Set<string>()
   const labelled: LabelBox[] = []
-  const waypoints = routes.flatMap(({ hovered, focused, trace }) => {
-    if (!(view.hover ? hovered : focused) || !trace) return []
+  const waypoints = routes.flatMap(({ active, trace }) => {
+    if (!active || !trace) return []
     return trace.hops.flatMap((hop) => {
       if (hop.isEndpoint || seenCities.has(hop.city)) return []
       const point = screenPoint(hop.lat, hop.lng)
@@ -574,8 +513,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
 
   ctx.font = pillFont
   const pills: { text: string; box: LabelBox; color: string }[] = []
-  for (const { link, points, hovered, focused, color } of arcs) {
-    if (view.hover ? !hovered : !view.detailed && !view.focus && pills.length >= 5) continue
+  const pillLimit = activeRoute ? 1 : view.focus ? 5 : 4
+  for (const { link, points, active, color } of arcs) {
+    if (pills.length >= pillLimit) break
+    if (activeRoute && !active) continue
     const visible = points.flatMap((point, index) => {
       if (!point || !bounds(point, 4)) return []
       const previous = points[index - 1] ?? point, next = points[index + 1] ?? point
@@ -584,18 +525,14 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
       return [{ point, normal: length ? { x: -dy / length, y: dx / length } : { x: 0, y: 1 } }]
     })
     const latency = latencyText(link.probe.latest)
-    const asns = view.showAsn && (hovered || focused) && link.sourceAsn && link.targetAsn
+    const asns = view.showAsn && active && link.sourceAsn && link.targetAsn
       ? `${link.sourceAsn}${link.reverse ? '⇄' : '→'}${link.targetAsn} · ${latency}`
       : undefined
-    const offsets = [0, -18, 18, -32, 32]
+    const offsets = active ? [0, -18, 18, -32, 32, -48, 48, -66, 66] : [0, -18, 18, -32, 32]
     for (const text of asns ? [asns, latency] : [latency]) {
       const width = Math.ceil(ctx.measureText(text).width) + 14
-      if (asns === text && width > Math.min(180, safe.width * 0.48)) continue
       const candidates = arcLabelCandidates(visible, width, 20, offsets)
-      if (text === latency && (hovered || focused)) {
-        candidates.push(...arcLabelCandidates(visible, width, 20, [-48, 48, -66, 66]))
-      }
-      const box = placeLabel({ width, height: 20 }, candidates, safe, labelled)
+      const box = placeLabel({ width, height: 20 }, candidates, safe, labelled, undefined, 8)
       if (!box) continue
       pills.push({ text, box, color })
       break
@@ -621,7 +558,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
       x >= safe.x && x + width <= safe.x + safe.width && y >= safe.y && y + height <= safe.y + safe.height,
     )
     const box = placeLabel({ width, height }, candidates, safe, labelled, (box) =>
-      arcs.every(({ points, hovered }) => clearsRoute(box, points, hovered ? 8 : 5)) &&
+      arcs.every(({ points, active }) => clearsRoute(box, points, active ? 8 : 5)) &&
       leaders.every((line) => clearsRoute(box, line, 2)))
     labelled.push(dot)
     return [{ name, point, box }]
@@ -631,9 +568,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   drawEarth(ctx, view, cx, cy, radius, sinLon, cosLon, sinLat, cosLat, data.texture)
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  for (const [index, { link, points, hovered, tone, color, detour }] of arcs.entries()) {
-    const alpha = hovered ? 1 : view.hover ? 0.24 : view.detailed ? 0.94 : 0.86
-    const arcWidth = hovered ? 3.2 : detour ? 2.1 : 1.9
+  for (const [index, { link, points, active, tone, color, detour }] of arcs.entries()) {
+    const alpha = active ? 1 : activeRoute ? 0.28 : view.detailed ? 0.94 : 0.86
+    const arcWidth = active ? 3 : detour ? 2.1 : 1.9
     if (tone === 'red') ctx.setLineDash([4, 4])
     ctx.strokeStyle = light ? '#ffffffd8' : '#040d1acc'
     ctx.globalAlpha = alpha * 0.72
@@ -642,23 +579,18 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     ctx.strokeStyle = color
     ctx.globalAlpha = alpha
     ctx.lineWidth = arcWidth
-    if (hovered) {
-      ctx.shadowColor = color
-      ctx.shadowBlur = 9
-    }
     stroke(ctx, points)
-    ctx.shadowBlur = 0
     ctx.setLineDash([])
     if (link.probe.latest === null) continue
     const step = Math.floor(((timePhase * 0.19 + index * 0.173) % 1) * points.length)
-    const packets = [points[step], hovered && link.reverse?.latest != null ? points[points.length - 1 - step] : null]
-    ctx.globalAlpha = view.hover && !hovered ? 0.3 : 1
+    const packets = [points[step], active && link.reverse?.latest != null ? points[points.length - 1 - step] : null]
+    ctx.globalAlpha = activeRoute && !active ? 0.3 : 1
     for (const packet of packets) {
       if (!packet) continue
       ctx.fillStyle = contrast
-      disc(ctx, packet.x, packet.y, hovered ? 4.8 : 3.5)
+      disc(ctx, packet.x, packet.y, active ? 4.8 : 3.5)
       ctx.fillStyle = color
-      disc(ctx, packet.x, packet.y, hovered ? 3.4 : 2.3)
+      disc(ctx, packet.x, packet.y, active ? 3.4 : 2.3)
     }
   }
 
@@ -710,9 +642,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
 
   for (const [index, { x, y, beam }] of beaconLocations.entries()) {
     const active = view.focus === String(beam.node.id)
-    const color = active ? (light ? '#0369a1' : '#38e0ff') : beam.node.online
-      ? light ? '#047857' : '#22f3a8'
-      : light ? '#be123c' : '#ff5a79'
+    const palette = light ? lightTones : tones
+    const color = active ? palette.cyan : beam.node.online ? palette.green : palette.red
     ctx.fillStyle = color
     ctx.globalAlpha = active ? 0.36 : 0.28
     disc(ctx, x, y, active ? 15 : 10)
@@ -737,7 +668,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   }
   ctx.globalAlpha = 1
   for (const { pop, popWidth, name, box, asn, active } of popTags) {
-    drawTag(ctx, box, tagFill, active ? (light ? '#0369a1' : '#38e0ff') : tagBorder, 7)
+    drawTag(ctx, box, tagFill, active ? (light ? lightTones : tones).cyan : tagBorder, 5)
     ctx.font = popFont
     ctx.fillStyle = tagInk
     ctx.fillText(pop, box.x + 7, box.y + 9.5)
@@ -754,7 +685,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   }
   ctx.font = pillFont
   for (const { text, box, color } of pills) {
-    drawTag(ctx, box, tagFill, color, 8)
+    drawTag(ctx, box, tagFill, tagBorder, 5)
     ctx.fillStyle = color
     ctx.fillText(text, box.x + 7, box.y + box.height / 2)
   }
@@ -785,8 +716,7 @@ export function hitGlobe(x: number, y: number, hits: GlobeHits) {
     distance = candidate
   }
   if (nearest) return { x, y, beacon: nearest.beam }
-  if (hitEndpoint(x, y, hits.endpoints)) return
-  const arc = hitArc(x, y, hits.arcs)
+  const arc = hitArc(x, y, hits)
   if (arc) return { x, y, arc }
 }
 
@@ -835,7 +765,8 @@ function flatArc(from: Point, to: Point, center: number, span: number, minSteps 
   return points
 }
 
-export function hitArc(x: number, y: number, arcs: ArcHit[]) {
+export function hitArc(x: number, y: number, { arcs, endpoints }: Pick<GlobeHits, 'arcs' | 'endpoints'>) {
+  if (hitEndpoint(x, y, endpoints)) return
   let best: MeshLink | undefined
   let minimum = 11
   for (const { points, link } of arcs) {

@@ -4,19 +4,7 @@ import { fields } from '../lib/config'
 import type { GlobeMode } from '../lib/types'
 
 export function Glass({ className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={`glass ${className}`}
-      {...props}
-      onPointerMove={(event) => {
-        if (event.pointerType === 'touch') return
-        const box = event.currentTarget.getBoundingClientRect()
-        event.currentTarget.style.setProperty('--mx', `${event.clientX - box.left}px`)
-        event.currentTarget.style.setProperty('--my', `${event.clientY - box.top}px`)
-        props.onPointerMove?.(event)
-      }}
-    />
-  )
+  return <div className={`glass ${className}`} {...props} />
 }
 
 export function SectionHeading({

@@ -102,8 +102,8 @@ export function HeroTelemetryDeck({
       <div className="deck-grid">
         {cells.map(({ icon: Icon, label, value, detail, badge }) => (
           <article key={label}>
-            <span>
-              <Icon size={15} />
+            <span className="deck-label">
+              <Icon size={14} aria-hidden="true" />
               {label}
             </span>
             <b>{loaded ? value : '—'}</b>

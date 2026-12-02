@@ -126,7 +126,7 @@ test('a transit tag near the edge stays inside the safe area and off its dot', (
   assert.deepEqual(box, { x: 6, y: 77, width: 88, height: 16 })
 })
 
-function mockCanvas(labels: LabelBox[] = []) {
+function mockCanvas(labels: LabelBox[] = [], captions: string[] = []) {
   const noop = () => {}
   const canvas = { width: 900, height: 520, getContext: () => ctx }
   const ctx: CanvasRenderingContext2D = new Proxy({
@@ -135,6 +135,7 @@ function mockCanvas(labels: LabelBox[] = []) {
     createRadialGradient: () => ({ addColorStop: noop }),
     createLinearGradient: () => ({ addColorStop: noop }),
     roundRect: (x: number, y: number, width: number, height: number) => labels.push({ x, y, width, height }),
+    fillText: (text: string) => captions.push(text),
   }, { get: (target, key) => Reflect.get(target, key) ?? noop }) as unknown as CanvasRenderingContext2D
   return ctx
 }
@@ -170,6 +171,18 @@ function linkBetween(from: Beacon, to: Beacon): MeshLink {
   }
 }
 
+function traceFor(link: MeshLink, waypoint: { city: string; lat: number; lng: number }): RouteTrace {
+  return {
+    key: link.key, from: link.source, to: link.target, directKm: 1, routeKm: 2, directFiberRtt: 1, measuredRtt: 50,
+    reverseRtt: null, detourMs: 5, detourRatio: 2, status: 'detour', source: 'measured', corridorName: '',
+    hops: [
+      { ...link.sourceGeo!, rtt: 0, segmentMs: 0, isEndpoint: true },
+      { ...waypoint, rtt: 25, segmentMs: 25 },
+      { ...link.targetGeo!, rtt: 50, segmentMs: 25, isEndpoint: true },
+    ],
+  }
+}
+
 test('reference label clearance checks the whole visible segment, including between samples', () => {
   const box = { x: 30, y: 30, width: 40, height: 12 }
   const left = { x: 0, y: 37 }, right = { x: 100, y: 37 }
@@ -182,25 +195,24 @@ for (const mode of ['raster-flat', 'liquid-globe'] as const) {
   test(`${mode} renders passive dots and keeps their labels clear of fleet tags and visible route geometry`, (t) => {
     mockCanvasDocument(t)
     const [from, to] = beacons
-    const link = linkBetween(from, to)
-    const trace: RouteTrace = {
-      key: link.key, from: from.node, to: to.node, directKm: 1, routeKm: 2, directFiberRtt: 1, measuredRtt: 50,
-      reverseRtt: null, detourMs: 5, detourRatio: 2, status: 'detour', source: 'measured', corridorName: '',
-      hops: [
-        { ...from.geo, rtt: 0, segmentMs: 0, isEndpoint: true },
-        { city: 'Mumbai', lat: 19.08, lng: 72.88, rtt: 25, segmentMs: 25 },
-        { ...to.geo, rtt: 50, segmentMs: 25, isEndpoint: true },
-      ],
-    }
+    const link = { ...linkBetween(from, to), targetAsn: 'AS64513', reverse: linkBetween(to, from).probe }
+    const trace = traceFor(link, { city: 'Mumbai', lat: 19.08, lng: 72.88 })
+    const other = linkBetween(from, beacons[5])
+    const routes = new Map([[link.key, trace], [other.key, traceFor(other, { city: 'Bangkok', lat: 13.76, lng: 100.5 })]])
     const labels: LabelBox[] = []
-    const ctx = mockCanvas(labels)
-    const hits = renderGlobe(ctx, { beacons, links: [link, linkBetween(beacons[5], beacons[6])], routes: new Map([[link.key, trace]]) },
-      { ...testView, mode, hover: link.key, light: mode === 'raster-flat' })
+    const captions: string[] = []
+    const ctx = mockCanvas(labels, captions)
+    const hits = renderGlobe(ctx, { beacons, links: [link, other], routes },
+      { ...testView, mode, focus: String(from.node.id), light: mode === 'raster-flat',
+        ...(mode === 'raster-flat' ? { hover: link.key } : { pair: link.key }) })
     const waypoint = hits.endpoints.find(({ radius }) => radius === 3.6)
     const cityLabels = hits.endpoints.filter(({ radius, box }) => radius === 1.4 && box)
     assert.ok(waypoint?.box)
     assert.ok(cityLabels.length >= 3)
-    if (mode === 'raster-flat') assert.equal(hitArc(waypoint.x, waypoint.y, hits.arcs), link)
+    assert.deepEqual(captions.filter((text) => text.startsWith('via ')), ['via Mumbai'])
+    assert.deepEqual(captions.filter((text) => text.endsWith(' ms')), ['AS64512⇄AS64513 · 50 ms'])
+    assert.equal(hitArc(waypoint.x, waypoint.y, hits), undefined)
+    assert.equal(hitArc(waypoint.box.x + 2, waypoint.box.y + 2, hits), undefined)
     assert.equal(hitGlobe(waypoint.x, waypoint.y, hits), undefined)
     assert.equal(hitGlobe(waypoint.box.x + 2, waypoint.box.y + 2, hits), undefined)
     const beacon = hits.beacons.find(({ label }) => label)
@@ -226,20 +238,30 @@ test('fleet hits win over passive dead zones, while the visible arc stays clicka
   assert.equal(hitGlobe(34, 30, idle), undefined)
   assert.equal(hitGlobe(60, 30, idle), undefined)
   assert.equal(hitGlobe(95, 30, idle)?.arc, link)
+  assert.equal(hitArc(34, 30, idle), undefined)
+  assert.equal(hitArc(60, 30, idle), undefined)
+  assert.equal(hitArc(95, 30, idle), link)
   assert.equal(hitGlobe(34, 30, { ...idle, beacons: [{ x: 34, y: 31, z: 1, beam }] })?.beacon, beam)
 })
 
-test('overview fits up to five latency pills while focused and fan views use the available space', (t) => {
+test('full and fan views cap compact pills and omit transit waypoints without an active link', (t) => {
   mockCanvasDocument(t)
   const links = beacons.slice(1).map((to) => linkBetween(beacons[0], to))
-  const labels: LabelBox[] = []
-  const ctx = mockCanvas(labels)
-  const view = { ...testView, width: 1400, height: 750, lon: 55, zoom: 1 }
-  renderGlobe(ctx, { beacons, links }, view)
-  assert.equal(labels.filter(({ height }) => height === 20).length, 5)
-  labels.length = 0
-  renderGlobe(ctx, { beacons, links }, { ...view, detailed: true, focus: '1' })
-  assert.equal(labels.filter(({ height }) => height === 20).length, 6)
+  const routes = new Map(links.map((link, index) => [link.key, traceFor(link,
+    { city: `Fixture waypoint ${index}`, lat: 19 + index * 4, lng: 73 + index * 5 })]))
+  const view = { ...testView, width: 1400, height: 750, lon: 55, zoom: 1, mode: 'raster-globe', light: true } as const
+  for (const [focus, limit] of [[undefined, 4], ['1', 5]] as const) {
+    const labels: LabelBox[] = []
+    const captions: string[] = []
+    const hits = renderGlobe(mockCanvas(labels, captions), { beacons, links, routes }, { ...view, focus, detailed: !!focus })
+    assert.equal(hits.arcs.length, 6)
+    assert.ok(hits.endpoints.every(({ radius }) => radius !== 3.6))
+    assert.ok(captions.every((text) => !text.startsWith('via ')))
+    assert.deepEqual(captions.filter((text) => text.endsWith(' ms')), Array(limit).fill('50 ms'))
+    const pills = labels.filter(({ height }) => height === 20)
+    assert.equal(pills.length, limit)
+    assert.ok(pills.every((pill) => clearSpace(pill, labels.filter((label) => label !== pill), 8)))
+  }
 })
 
 test('a transit tag can move farther out when co-located POPs block the nearest candidates', () => {

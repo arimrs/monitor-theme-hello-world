@@ -39,8 +39,10 @@ export function PairTelemetry({
   return (
     <aside className="hud peering-card pair-telemetry" aria-label="点对点遥测">
       <header>
-        <strong>
-          {a.name} [{left.asn || '—'}] ⇄ {b.name} [{right.asn || '—'}]
+        <strong className="pair-title">
+          <span title={a.name}>{a.name} <small>[{left.asn || '—'}]</small></span>
+          <span>⇄</span>
+          <span title={b.name}>{b.name} <small>[{right.asn || '—'}]</small></span>
         </strong>
         <button className="icon-button" aria-label="解除固定 (Esc)" title="解除固定 (Esc)" onClick={clear}>
           <X size={15} aria-hidden="true" />

@@ -192,6 +192,7 @@ export function GlobeCanvas({
     accent: string
     focus?: string
     hover?: string
+    pair?: string
   }>({
     matrix,
     data: { beacons, links: arcData, routes, texture },
@@ -206,7 +207,8 @@ export function GlobeCanvas({
     tone,
     accent,
     focus,
-    hover: activePair ?? hoverState.route,
+    hover: hoverState.route,
+    pair: activePair,
     detailed: viewMode !== 'full',
   }
 
@@ -254,7 +256,7 @@ export function GlobeCanvas({
       const dt = dtMs / 1000
       last = time
 
-      const { data, prefs, tone, accent, focus, hover } = current
+      const { data, prefs, tone, accent, focus, hover, pair } = current
       const mode = prefs.globeMode
       const autoRotate = shouldAutoRotate(mode, prefs.globeAutoRotate, focus)
       const clampLat = (lat: number, zoom: number) => clampGlobeLatitude(lat, { width, height, zoom, mode })
@@ -333,6 +335,7 @@ export function GlobeCanvas({
           accent,
           focus,
           hover,
+          pair,
           detailed: current.detailed,
           motion: !quiet.matches,
           showAsn: prefs.showAsnLabels,
@@ -759,7 +762,7 @@ export function GlobeCanvas({
       ) : (
         <aside className="hud peering-card" aria-label="节点直连">
           <header>
-            <strong>{selected.name} · 对等节点</strong>
+            <strong title={selected.name + ' · 对等节点'}>{selected.name} · 对等节点</strong>
             <button className="icon-button" aria-label="解除固定 (Esc)" onClick={clearSelection}>
               <X size={14} />
             </button>
@@ -779,8 +782,10 @@ export function GlobeCanvas({
                     aria-pressed={activePair === link.key}
                     onClick={() => selectPair(link, String(selected.id))}
                   >
-                    <span>
-                      {link === outgoing ? '→' : '←'} {peer.name}
+                    <span className="peer-identity">
+                      <span className="peer-name" title={peer.name}>
+                        {link === outgoing ? '→' : '←'} {peer.name}
+                      </span>
                       {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
                     </span>
                     <span className={`reading tone-${latencyColor(link.probe.latest, link.probe.loss)}`}>
@@ -790,11 +795,11 @@ export function GlobeCanvas({
                   </button>
                 ) : (
                   <button key={peer.id} onClick={() => connect(String(peer.id))}>
-                    <span>
-                      → {peer.name}
+                    <span className="peer-identity">
+                      <span className="peer-name" title={peer.name}>→ {peer.name}</span>
                       {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
                     </span>
-                    <small>待测</small>
+                    <small className="reading">待测</small>
                   </button>
                 )
               })}

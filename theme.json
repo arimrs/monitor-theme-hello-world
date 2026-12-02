@@ -2,7 +2,7 @@
   "name": "Hello World · 液态光栅地球",
   "short": "hello-world",
   "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -123,7 +123,7 @@
     {
       "key": "glassBlur",
       "type": "number",
-      "default": 20,
+      "default": 12,
       "label": "玻璃模糊",
       "help": "模糊半径，单位 px。",
       "min": 4,
@@ -132,7 +132,7 @@
     {
       "key": "glassOpacity",
       "type": "number",
-      "default": 58,
+      "default": 88,
       "label": "玻璃不透明度",
       "help": "面板着色的不透明度。",
       "min": 12,
@@ -141,7 +141,7 @@
     {
       "key": "glassSaturation",
       "type": "number",
-      "default": 155,
+      "default": 105,
       "label": "玻璃饱和度",
       "help": "面板背后颜色的饱和度。",
       "min": 100,
@@ -157,9 +157,9 @@
     {
       "key": "rasterOverlayIntensity",
       "type": "number",
-      "default": 20,
+      "default": 12,
       "label": "全局光栅",
-      "help": "控制扫描线和微型网点的显示强度。",
+      "help": "控制细微中性网格的显示强度。",
       "min": 0,
       "max": 100
     },
