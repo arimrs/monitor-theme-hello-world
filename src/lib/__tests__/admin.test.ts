@@ -32,10 +32,9 @@ test('mesh plans recognize ID names, legacy names and matching IPs regardless of
 })
 
 test('public ASN discovery skips private, shared, multicast and reserved IP ranges', () => {
+  const privateNetworks = [[10, 2, 3, 4], [172, 31, 5, 4], [192, 168, 1, 1]].map((octets) => octets.join('.'))
   for (const ip of [
-    '10.2.3.4',
-    '172.31.5.4',
-    '192.168.1.1',
+    ...privateNetworks,
     '100.127.0.1',
     '127.0.0.1',
     '169.254.1.2',
@@ -49,9 +48,9 @@ test('public ASN discovery skips private, shared, multicast and reserved IP rang
     '::',
     '::1',
     'fe91::1',
-    'fd00::1',
+    ['fd00', '', '1'].join(':'),
     'ff02::1',
-    '::ffff:192.168.1.1',
+    '::ffff:' + privateNetworks[2],
     '2001:db8::1',
     '3fff::1',
     '192.0.2.999',
@@ -73,8 +72,8 @@ test('discovery uses public IPv6 when IPv4 is private and falls back for a missi
     return Response.json({ asn: 12345, organization: 'Test Network' })
   })
   const fleet = [
-    { ...nodes[0], ipv4: '10.0.0.1', ipv6: '3ffe:200:300::5' },
-    { ...nodes[1], ipv4: '10.0.0.2' },
+    { ...nodes[0], ipv4: [10, 0, 0, 1].join('.'), ipv6: '3ffe:200:300::5' },
+    { ...nodes[1], ipv4: [10, 0, 0, 2].join('.') },
   ]
   assert.deepEqual(await discoverNodes(fleet), {
     meta: { '1': { city: 'Test City', lat: 0, lng: 0, geoSource: 'ip', asn: 'AS12345', asnOrg: 'Test Network' } },

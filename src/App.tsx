@@ -243,7 +243,7 @@ function AppHeader({
 }) {
   const jump = (hash: string) => onNavigate(hash)
   return (
-    <header className="app-header">
+    <header className="app-header liquid-lens">
       <div className="header-inner">
         <a
           className="brand"
@@ -791,7 +791,6 @@ export function App() {
                 base={config.baseCurrency}
                 canShowFinance={config.showFinanceBar && canShowFinance}
                 canShowExpiry={config.showFinanceBar && canShowExpiry}
-                flat={config.globeMode === 'raster-flat'}
                 siteName={siteName}
                 group={groupSelection === null ? undefined : groupName}
                 connection={monitor.connection}

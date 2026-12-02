@@ -1,10 +1,9 @@
 import { loadEarthRelief } from '../lib/earth-relief'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import { Crosshair, Minus, Pin, Plus, RotateCcw, X, ArrowUpRight, LocateFixed } from 'lucide-react'
+import { Crosshair, Minus, Plus, RotateCcw, X, ArrowUpRight, LocateFixed } from 'lucide-react'
 import {
   asnFor,
   buildMeshPairs,
-  backboneSpine,
   latencyColor,
   latencyText,
   lossText,
@@ -119,14 +118,13 @@ export function GlobeCanvas({
     updateHover(undefined, preserveRoute)
   }, [updateHover])
   const [peerId, setPeerId] = useState<string>()
-  const [viewMode, setViewMode] = useState<'full' | 'fan' | 'spine' | 'matrix'>('full')
+  const [viewMode, setViewMode] = useState<'points' | 'matrix'>('points')
   const clearSelection = useCallback(() => {
     cameraTarget.current = null
     velocity.current = { lon: 0, lat: 0 }
     setFocus(undefined)
     setPeerId(undefined)
     clearHover()
-    setViewMode((mode) => mode === 'fan' ? 'full' : mode)
     resumeCanvas.current()
   }, [clearHover])
   const matrix = config.showMeshMatrix && viewMode === 'matrix'
@@ -139,7 +137,6 @@ export function GlobeCanvas({
   const activePair = (forward ?? reverse)?.key
   const undirected = useMemo(() => buildMeshPairs(links), [links])
 
-  const spine = useMemo(() => backboneSpine(undirected), [undirected])
   useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
@@ -162,15 +159,13 @@ export function GlobeCanvas({
     [nodes, meta, geography],
   )
   const arcData = useMemo(() => {
+    if (!focus) return []
     if (peerId) return forward ? [forward] : reverse ? [reverse] : []
     if (!config.showMeshArcs) return []
-    if (viewMode === 'spine') return spine.map((pair) => pair.link)
-    if (focus)
-      return undirected.flatMap(({ link, reverse }) =>
-        String(link.source.id) === focus ? [link] : String(link.target.id) === focus ? [reverse ?? link] : [],
-      )
-    return undirected.map((pair) => pair.link)
-  }, [config.showMeshArcs, focus, forward, reverse, peerId, undirected, spine, viewMode])
+    return undirected.flatMap(({ link, reverse }) =>
+      String(link.source.id) === focus ? [link] : String(link.target.id) === focus ? [reverse ?? link] : [],
+    )
+  }, [config.showMeshArcs, focus, forward, reverse, peerId, undirected])
   const [texture, setTexture] = useState<ImageData>()
   useEffect(() => {
     let mounted = true
@@ -184,7 +179,6 @@ export function GlobeCanvas({
     }
   }, [])
   const live = useRef<{
-    detailed?: boolean
     matrix: boolean
     data: GlobeData
     prefs: typeof config
@@ -209,7 +203,6 @@ export function GlobeCanvas({
     focus,
     hover: hoverState.route,
     pair: activePair,
-    detailed: viewMode !== 'full',
   }
 
   useEffect(() => {
@@ -319,8 +312,7 @@ export function GlobeCanvas({
         lastDraw.lat !== view.lat ||
         lastDraw.zoom !== view.zoom ||
         lastDraw.moving !== cameraAnimating
-      const animated = cameraAnimating ||
-        (!quiet.matches && (data.links.length > 0 || Boolean(focus) || prefs.globeMode === 'nebula-globe'))
+      const animated = cameraAnimating || (!quiet.matches && data.beacons.length > 0)
 
       if ((animated || dirty) && width > 0 && height > 0) {
         lastDraw = { state: current, lon: view.lon, lat: view.lat, zoom: view.zoom, moving: cameraAnimating }
@@ -336,7 +328,6 @@ export function GlobeCanvas({
           focus,
           hover,
           pair,
-          detailed: current.detailed,
           motion: !quiet.matches,
           showAsn: prefs.showAsnLabels,
           interactive: cameraAnimating,
@@ -364,6 +355,7 @@ export function GlobeCanvas({
       resume()
     }
     document.addEventListener('visibilitychange', onVisible)
+    quiet.addEventListener('change', resume)
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
       if (pointers.current.size) return
@@ -384,6 +376,7 @@ export function GlobeCanvas({
       size.disconnect()
       intersection.disconnect()
       document.removeEventListener('visibilitychange', onVisible)
+      quiet.removeEventListener('change', resume)
       element.removeEventListener('wheel', onWheel)
       cancelAnimationFrame(raf)
       resumeCanvas.current = () => {}
@@ -419,7 +412,7 @@ export function GlobeCanvas({
   const reset = () => {
     clearSelection()
     flyTo(config.globeMode === 'raster-flat' ? { ...initialView, lon: 0, lat: 0 } : { ...initialView })
-    setViewMode('full')
+    setViewMode('points')
   }
   const changeMode: Props['onChange'] = (patch) => {
     if (patch.globeMode === 'raster-flat' || (config.globeMode === 'raster-flat' && patch.globeMode)) {
@@ -460,7 +453,7 @@ export function GlobeCanvas({
     }
     cameraTarget.current = null
     velocity.current = { lon: 0, lat: 0 }
-    setViewMode('fan')
+    setViewMode('points')
     setFocus(id)
     setPeerId(undefined)
     clearHover()
@@ -470,22 +463,10 @@ export function GlobeCanvas({
   function selectPair(link: MeshLink, nodeId = String(link.source.id)) {
     cameraTarget.current = null
     velocity.current = { lon: 0, lat: 0 }
-    setViewMode('fan')
+    setViewMode('points')
     setFocus(nodeId)
     setPeerId(String(link.source.id) === nodeId ? String(link.target.id) : String(link.source.id))
     clearHover()
-  }
-  function connect(id: string) {
-    if (!focus || id === focus) {
-      selectNode(id, false)
-      return
-    }
-    const link = pairs.get(JSON.stringify([focus, id])) ?? pairs.get(JSON.stringify([id, focus]))
-    if (link) selectPair(link, focus)
-    else {
-      setPeerId(id)
-      clearHover()
-    }
   }
   const startDrag = (pointer: number, { x, y }: Point, moved = false, passive = false) => {
     interaction.current = {
@@ -575,8 +556,11 @@ export function GlobeCanvas({
     velocity.current = { lon: 0, lat: 0 }
     const hit = lookup(event)
     if (drag.passive || (!hit && overEndpoint(event))) return
-    if (hit?.beacon) connect(String(hit.beacon.node.id))
-    else if (hit?.arc) selectPair(hit.arc)
+    if (hit?.beacon) {
+      const id = String(hit.beacon.node.id)
+      if (id === focus) clearSelection()
+      else selectNode(id, false)
+    } else if (hit?.arc) selectPair(hit.arc, focus)
     else clearSelection()
   }
   const onKey = (event: KeyboardEvent<HTMLCanvasElement>) => {
@@ -620,33 +604,12 @@ export function GlobeCanvas({
         />
         <div className="stage-top" ref={stageTop}>
           <div className="hud stage-switch" aria-label="拓扑视图">
-            {(
-              [
-                ['full', '全网互联'],
-                ['fan', '聚焦扇出'],
-                ['spine', '核心骨干'],
-                ['matrix', '互联矩阵'],
-              ] as const
-            ).map(
-              ([mode, label]) =>
-                (mode !== 'matrix' || config.showMeshMatrix) && (
-                  <button
-                    key={mode}
-                    aria-pressed={viewMode === mode}
-                    onClick={() => {
-                      if (mode === 'fan') {
-                        selectNode(focus ?? String(nodes[0]?.id ?? ''))
-                        return
-                      }
-                      setFocus(undefined)
-                      setPeerId(undefined)
-                      clearHover()
-                      setViewMode(mode)
-                    }}
-                  >
-                    {label}
-                  </button>
-                ),
+            <button aria-pressed={!matrix} onClick={() => setViewMode('points')}>光点拓扑</button>
+            {config.showMeshMatrix && (
+              <button aria-pressed={matrix} onClick={() => {
+                clearSelection()
+                setViewMode('matrix')
+              }}>互联矩阵</button>
             )}
           </div>
           <div className="stage-tools">
@@ -671,7 +634,6 @@ export function GlobeCanvas({
                     aria-pressed={config.globeAutoRotate && !focus}
                     onClick={() => {
                       clearSelection()
-                      if (focus) setViewMode('full')
                       onChange({ globeAutoRotate: Boolean(focus) || !config.globeAutoRotate })
                     }}
                   >
@@ -695,7 +657,8 @@ export function GlobeCanvas({
           <div ref={tooltip} className="hud globe-tooltip">
             <strong className="geo-label">{flag(hover.beacon.node.country)} {hover.beacon.node.name}</strong>
             <small className="geo-label">{formatGeoLocation(hover.beacon.geo.city, hover.beacon.node.country)}</small>
-            <small>{hover.beacon.pop}{config.showAsnLabels && ` · ${hover.beacon.asn || 'ASN 未知'}`}</small>
+            {config.showAsnLabels && <small className="tooltip-asn">{hover.beacon.asn || 'ASN 未知'}</small>}
+            <small>{String(hover.beacon.node.id) === focus ? '点击收起连线' : '点击展开连线'}</small>
           </div>
         )}
         <div className="stage-bottom" ref={stageBottom}>
@@ -712,15 +675,16 @@ export function GlobeCanvas({
           )}
           {!matrix && (
             <div className="stage-foot">
-              <div className="hud map-legend">
-                <span><i className="legend-node" aria-hidden="true" />节点 · 可点击</span>
-                <span><i className="legend-endpoint" aria-hidden="true" />端点 · 不可点击</span>
+              <div className={selected ? 'hud map-legend pin-banner' : 'hud map-legend'}>
+                {selected ? (
+                  <>
+                    <span role="status" title={selected.name}>已选中 · {selected.name} · 点击空白收起</span>
+                    <button className="icon-button" aria-label="清除节点选择" onClick={clearSelection}><X size={14} /></button>
+                  </>
+                ) : (
+                  <span><i className="legend-node" aria-hidden="true" />发光节点 · 点击展开连线</span>
+                )}
               </div>
-              {selected && !peer && (
-                <div className="hud pin-banner" role="status" title={selected.name}>
-                  <Pin size={12} aria-hidden="true" /> <span>已固定 · {selected.name}</span>
-                </div>
-              )}
               {!!nodes.length && (
                 <label className="node-picker hud">
                   <span className="stage-live" title={siteName}>
@@ -794,7 +758,10 @@ export function GlobeCanvas({
                     </span>
                   </button>
                 ) : (
-                  <button key={peer.id} onClick={() => connect(String(peer.id))}>
+                  <button key={peer.id} onClick={() => {
+                    setPeerId(String(peer.id))
+                    clearHover()
+                  }}>
                     <span className="peer-identity">
                       <span className="peer-name" title={peer.name}>→ {peer.name}</span>
                       {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}

@@ -221,8 +221,8 @@ async function fixture({ admin = false, touch = false } = {}) {
       const [x, y, radius, start, end] = args
       if (!this.canvas.isConnected && radius > 30 && start === 0 && end === Math.PI * 2) sample.radius = radius
       if (this.canvas.matches('.globe canvas')) {
-        if ([1.4, 10, 15].includes(radius)) sample.dots.push({ x, y, radius })
-        if ((radius === 6.2 || radius === 8) && sample.frames.at(-1)?.frame !== sample.frame) {
+        if ([3, 3.5, 4.5].includes(radius)) sample.dots.push({ x, y, radius })
+        if ([3, 3.5, 4.5].includes(radius) && sample.frames.at(-1)?.frame !== sample.frame) {
           sample.frames.push({ x, y, time: sample.tick, frame: sample.frame, radius: sample.radius })
           if (sample.frames.length > 300) sample.frames.shift()
         }
@@ -346,18 +346,18 @@ async function checkDock(page, { mobile = false, pair = true } = {}) {
   }, selectors)
   assert.ok(layout.sibling && layout.gap >= 0 && layout.widthDelta < 1 && layout.footFits && layout.canvasExposed, JSON.stringify(layout))
   if (mobile) assert.ok(layout.stageTop <= 64, `Mobile controls stack to ${layout.stageTop}px`)
-  else if (pair) assert.ok(layout.cardHeight <= 185, `Desktop pair inspector is ${layout.cardHeight}px tall`)
+  else if (pair) assert.ok(layout.cardHeight <= 205, `Desktop pair inspector is ${layout.cardHeight}px tall`)
 }
 
 function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
   const waypoints = endpoints.filter(({ radius }) => radius === 3.6)
   assert.equal(waypoints.length, 3, `${mode}: expected three passive transit waypoints`)
   const captions = texts.map(({ text }) => text)
-  for (const name of ['via Seattle', 'via Chicago', 'via New York', 'SJC', 'LAX', 'NYC', 'EWR']) {
+  for (const name of ['via Seattle', 'via Chicago', 'via New York']) {
     assert.ok(captions.includes(name), `${mode}: missing ${name}: ${captions}`)
   }
-  assert.ok(endpoints.some(({ radius, box }) => radius === 1.4 && box), `${mode}: no reference city labels`)
-  assert.equal(labels.filter(({ height }) => height === 20).length, 1, `${mode}: missing selected latency pill`)
+  assert.equal(captions.length, 4, `${mode}: unexpected canvas text ${captions}`)
+  assert.equal(labels.filter(({ height }) => height === 22).length, 1, `${mode}: missing selected latency pill`)
   assert.equal(captions.filter((text) => /^AS\d+⇄AS\d+ · \d+(?:\.\d+)? ms$/.test(text)).length, 1,
     `${mode}: missing selected ASN pair`)
   const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -369,29 +369,74 @@ function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
   })
 }
 
-async function captureLightFan(page) {
-  await page.getByRole('button', { name: '浅色', exact: true }).click()
-  await page.getByRole('button', { name: '3D 光栅地球' }).click()
-  await page.getByLabel('定位节点').selectOption('8')
-  await page.waitForFunction(() => Math.abs(window.globeRefs().camera.lon - 4.9) < 1e-6)
-  assert.equal(await page.getByRole('button', { name: '聚焦扇出' }).getAttribute('aria-pressed'), 'true')
-  assert.equal(await page.locator('.pair-telemetry').count(), 0)
-  await page.mouse.move(0, 0)
-  await checkDock(page, { pair: false })
-  const { captions, arcs, endpoints } = await page.evaluate(() => ({
-    captions: window.globeSample.texts.map(({ text }) => text),
+async function checkTopology(page, focus) {
+  await page.waitForFunction((id) => {
+    const hits = window.globeRefs().hits
+    return hits?.beacons.length && (id ? hits.arcs.length === 8 : hits.arcs.length === 0)
+  }, focus)
+  const { captions, arcs, endpoints, beacons } = await page.evaluate(() => ({
+    captions: window.globeSample?.texts.map(({ text }) => text),
     ...window.globeRefs().hits,
   }))
-  assert.ok(arcs.length >= 8, 'Expected a dense fanout from the focused fixture node')
-  assert.ok(endpoints.every(({ radius }) => radius !== 3.6))
-  assert.ok(captions.every((text) => !text.startsWith('via ')))
-  const pills = captions.filter((text) => text.endsWith(' ms'))
-  assert.ok(pills.length > 0 && pills.length <= 5 && pills.every((text) => /^\d+(?:\.\d+)? ms$/.test(text)),
-    `Expected up to five compact fanout pills: ${pills}`)
-  await capture(page, join(qa, 'desktop-3d-fan-light.png'))
+  assert.ok(beacons.every(({ label }) => !label))
+  assert.equal(endpoints.length, 0)
+  if (focus) {
+    assert.ok(arcs.every(({ link }) => link.source.id === focus || link.target.id === focus))
+    assert.ok(captions.length <= 4 && captions.every((text) => /^\d+(?:\.\d+)? ms$/.test(text)),
+      `Expected up to four compact RTT pills: ${captions}`)
+  } else if (captions) {
+    assert.deepEqual(captions, [])
+  }
+}
+
+async function captureConnected(page) {
+  await canvasClick(page, 'beacon', false, 8)
+  const inspector = page.getByLabel('节点直连')
+  await inspector.getByText('Nimbus Relay · 对等节点').waitFor()
+  await checkTopology(page, 8)
+  await checkDock(page, { pair: false })
+  await page.mouse.move(0, 0)
+  await capture(page, 'docs/preview-connected.png')
+  await page.getByRole('button', { name: '浅色', exact: true }).click()
+  await page.locator('html[data-tone="light"]').waitFor({ state: 'attached' })
+  await capture(page, 'docs/preview-light.png')
+
   await page.getByRole('button', { name: '深色', exact: true }).click()
-  await page.locator('.peering-card').getByRole('button', { name: '解除固定 (Esc)' }).click()
-  await page.getByRole('button', { name: '重置视角' }).click()
+  await canvasClick(page, 'beacon', false, 8)
+  await inspector.waitFor({ state: 'hidden' })
+  await checkTopology(page)
+  await page.getByRole('button', { name: '2D 互联地图' }).click()
+  await page.waitForFunction(() => window.globeRefs().camera.lon === 0)
+  await checkTopology(page)
+  await canvasClick(page, 'beacon', false, 8)
+  await inspector.waitFor()
+  await checkTopology(page, 8)
+  await page.mouse.move(0, 0)
+  await capture(page, 'docs/preview-2d.png')
+  await page.keyboard.press('Escape')
+  await inspector.waitFor({ state: 'hidden' })
+  await checkTopology(page)
+  await page.getByRole('button', { name: '3D 液态地球' }).click()
+}
+
+async function checkGlass(page) {
+  await page.getByRole('button', { name: '主题工坊' }).click()
+  const toggle = page.getByRole('checkbox', { name: /^液态玻璃/ })
+  await toggle.waitFor()
+  const read = () => page.evaluate(() =>
+    ['.app-header', '.telemetry-deck', '.stage-switch', 'dialog.drawer'].map((selector) => {
+      const style = getComputedStyle(document.querySelector(selector))
+      return { filter: style.backdropFilter, background: style.backgroundColor }
+    }),
+  )
+  const glass = await read()
+  assert.equal(glass[0].filter, 'blur(20px) saturate(1.6)')
+  assert.ok(glass.slice(1).every(({ filter }) => filter === 'blur(20px) saturate(1.55)'))
+  await toggle.uncheck()
+  const solid = await read()
+  assert.ok(solid.every(({ filter, background }) => filter === 'none' && background === 'rgb(18, 26, 43)'))
+  await toggle.check()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
 }
 
 async function zoomedCaptures(page) {
@@ -439,11 +484,10 @@ async function checkPassiveEndpoints(page) {
       beacons.every((node) => Math.hypot(x - node.x, y - node.y) > 15 && (!node.label ||
         x < node.label.x || x > node.label.x + node.label.width || y < node.label.y || y > node.label.y + node.label.height))
     const waypoint = endpoints.find((point) => point.radius === 3.6 && point.box && available(point))
-    const city = endpoints.find(({ radius, box }) => radius === 1.4 && box && available({ x: box.x + 2, y: box.y + 2 }))
-    return [waypoint, waypoint?.box && { x: waypoint.box.x + 2, y: waypoint.box.y + 2 }, city?.box && { x: city.box.x + 2, y: city.box.y + 2 }]
+    return [waypoint, waypoint?.box && { x: waypoint.box.x + 2, y: waypoint.box.y + 2 }]
       .map((point) => point && { x: point.x + bounds.x, y: point.y + bounds.y })
   })
-  assert.ok(points.every(Boolean), 'Expected an exposed transit diamond, transit tag and reference city label')
+  assert.ok(points.every(Boolean), 'Expected an exposed transit diamond and transit tag')
   const inspector = page.getByLabel('点对点遥测')
   const before = await inspector.innerText()
   for (const { x, y } of points) {
@@ -455,12 +499,12 @@ async function checkPassiveEndpoints(page) {
   }
 }
 
-async function canvasClick(page, type, double = false) {
+async function canvasClick(page, type, double = false, nodeId) {
   const canvas = page.locator('.globe canvas')
-  const point = await canvas.evaluate((canvas, type) => {
+  const point = await canvas.evaluate((canvas, { type, nodeId }) => {
     const box = canvas.getBoundingClientRect()
     const { beacons, endpoints, arcs } = window.globeRefs().hits
-    const candidates = type === 'beacon' ? beacons : type === 'arc'
+    const candidates = type === 'beacon' ? beacons.filter(({ beam }) => nodeId === undefined || beam.node.id === nodeId) : type === 'arc'
       ? arcs.flatMap(({ points }) => points.slice(4, -4))
       : [0.26, 0.73].flatMap((x) => [0.3, 0.68, 0.8].map((y) => ({ x: x * box.width, y: y * box.height })))
     return candidates.find((point) => {
@@ -479,7 +523,7 @@ async function canvasClick(page, type, double = false) {
           points.every((p) => !p || Math.hypot(x - p.x, y - p.y) > 30),
         ))
     }) ?? null
-  }, type)
+  }, { type, nodeId })
   assert.ok(point, `Expected a clickable ${type} location`)
   await canvas[double ? 'dblclick' : 'click']({ position: { x: point.x, y: point.y } })
 }
@@ -506,6 +550,8 @@ async function checkSelectionRotate(page) {
   assert.equal((await camera(page)).lat, selected.lat)
   await waitForSpin()
 
+  await canvasClick(page, 'beacon')
+  await page.locator('.peering-card').waitFor()
   await canvasClick(page, 'arc')
   await expectPaused('.pair-telemetry')
   await rotate.click()
@@ -573,6 +619,8 @@ async function checkRotate(page, mode, checkRelief = false) {
 }
 
 async function checkArcClick(page) {
+  await canvasClick(page, 'beacon')
+  await page.locator('.peering-card').waitFor()
   await page.getByRole('button', { name: '放大地球' }).click()
   await page.waitForFunction(() => window.globeRefs().camera?.zoom === 1.16)
   const before = await camera(page)
@@ -622,7 +670,10 @@ try {
   await guest.getByText('Tokyo, Japan', { exact: true }).waitFor()
   await guest.getByText('San Jose, United States', { exact: true }).waitFor()
   await checkWidth(guest)
+  await checkTopology(guest)
   await capture(guest, 'preview.png')
+  await captureConnected(guest)
+  await checkGlass(guest)
   const [snapshot] = await Promise.all([
     guest.waitForEvent('download'), guest.getByRole('button', { name: '导出 JSON 快照' }).click(),
   ])
@@ -657,6 +708,7 @@ try {
   const initial = initialView.radius
   await guest.mouse.move(box.x + initialView.x, box.y + initialView.y)
   await guest.locator('.globe-tooltip').getByText('Amsterdam, Netherlands', { exact: true }).waitFor()
+  await guest.locator('.globe-tooltip').getByText('点击展开连线', { exact: true }).waitFor()
   assert.ok(await guest.locator('.globe-tooltip').evaluate((tooltip) => {
     const map = tooltip.parentElement.getBoundingClientRect(), tip = tooltip.getBoundingClientRect()
     return tip.left >= map.left && tip.right <= map.right && tip.top >= map.top && tip.bottom <= map.bottom
@@ -672,14 +724,6 @@ try {
   await guest.getByRole('button', { name: '重置视角' }).click()
   await guest.waitForFunction((original) => Math.abs(window.globeSample.radius - original) < 0.5, initial)
   await checkSelectionRotate(guest)
-  await guest.getByLabel('定位节点').selectOption('8')
-  await guest.locator('.pin-banner').waitFor()
-  await guest.getByRole('button', { name: '2D 互联地图' }).click()
-  await guest.locator('.map-legend').getByText('端点 · 不可点击').waitFor()
-  await guest.waitForFunction(() => window.globeRefs().hits?.arcs.length >= 1)
-  await guest.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
-  await capture(guest, 'docs/preview-2d.png')
-  await captureLightFan(guest)
   await zoomedCaptures(guest)
 
   const { context: adminContext, page: admin } = await fixture({ admin: true })
@@ -738,6 +782,7 @@ try {
   const { context: mobileContext, page: phone } = await fixture({ touch: true })
   await openFleet(phone)
   await checkWidth(phone)
+  await checkTopology(phone)
   await phone.setViewportSize({ ...mobile, height: 1330 })
   await capture(phone, 'docs/mobile.png')
   await phone.setViewportSize(mobile)
@@ -795,7 +840,7 @@ try {
   const { context: demoContext, page: demo, requests } = await demoPage('reduce', 2)
   const demoUrl = demoOrigin + subpath
   await openFleet(demo, demoUrl)
-  await demo.waitForFunction(() => window.globeRefs().hits?.arcs.length > 10)
+  await checkTopology(demo)
   assert.deepEqual(await demo.locator('.main-nav a').allTextContents(), [' 总览', ' 节点', ' 回程'])
   assert.equal(await demo.locator('.node-card').count(), 9)
   assert.equal(await demo.locator('.card-latency .latency-reading').count(), 27)
@@ -810,8 +855,15 @@ try {
   }, measurements)
   await demo.screenshot({ path: join(qa, 'demo-site.png'), animations: 'disabled', scale: 'css' })
 
+  const hdCanvas = demo.locator('.globe canvas')
+  const hdRaster = await hdCanvas.evaluate((canvas) => {
+    const { width, height } = canvas.getBoundingClientRect()
+    const diameter = Math.min(width * 0.36, height * 0.385) * 2
+    window.earthRaster = undefined
+    return Math.min(720, Math.ceil(diameter * devicePixelRatio))
+  })
   await demo.getByRole('button', { name: '3D 大气地球' }).click()
-  await demo.waitForFunction(() => window.earthRaster === 720)
+  await demo.waitForFunction((resolution) => window.earthRaster === resolution, hdRaster)
   await capture(demo, join(qa, 'globe-nebula-hd.png'))
   await checkRotate(demo, 'reduce', true)
   await checkArcClick(demo)
@@ -843,7 +895,7 @@ try {
 
   const { context: rootContext, page: demoRoot } = await demoPage('no-preference')
   await openFleet(demoRoot, demoOrigin + '/')
-  await demoRoot.waitForFunction(() => window.globeRefs().hits?.arcs.length > 10)
+  await checkTopology(demoRoot)
   await checkRotate(demoRoot, 'no-preference')
   await rootContext.close()
   const fallback = await fetch(demoUrl + 'node/unlisted')

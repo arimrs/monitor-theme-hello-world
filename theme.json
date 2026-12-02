@@ -1,8 +1,8 @@
 {
-  "name": "Hello World · 液态光栅地球",
+  "name": "Hello World · 液态玻璃地球",
   "short": "hello-world",
-  "description": "原创液态玻璃与光栅地球探针主题：3D光栅/液态折射地球、VPS互联延迟与AS自治号对接、自定义背景毛玻璃、续费/到期与剩余价值核算、三网回程监控与亮暗色调切换。",
-  "version": "1.5.1",
+  "description": "真实液态毛玻璃、动态氛围背景与扎实易读的排版。点击地球上的发光节点展开互联链路，支持全自动 VPS 互测、主题切换托管、节点价值核算与三网回程监控。",
+  "version": "2.0.0",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -123,7 +123,7 @@
     {
       "key": "glassBlur",
       "type": "number",
-      "default": 12,
+      "default": 20,
       "label": "玻璃模糊",
       "help": "模糊半径，单位 px。",
       "min": 4,
@@ -132,16 +132,16 @@
     {
       "key": "glassOpacity",
       "type": "number",
-      "default": 88,
+      "default": 62,
       "label": "玻璃不透明度",
       "help": "面板着色的不透明度。",
-      "min": 12,
+      "min": 18,
       "max": 88
     },
     {
       "key": "glassSaturation",
       "type": "number",
-      "default": 105,
+      "default": 155,
       "label": "玻璃饱和度",
       "help": "面板背后颜色的饱和度。",
       "min": 100,
@@ -157,7 +157,7 @@
     {
       "key": "rasterOverlayIntensity",
       "type": "number",
-      "default": 12,
+      "default": 10,
       "label": "全局光栅",
       "help": "控制细微中性网格的显示强度。",
       "min": 0,
@@ -187,13 +187,13 @@
     {
       "key": "auroraPreset",
       "type": "select",
-      "default": "obsidian",
+      "default": "nebula",
       "label": "极光预设",
       "help": "选择动态极光的色彩。",
       "options": [
         {
-          "value": "prism",
-          "label": "棱镜"
+          "value": "nebula",
+          "label": "星云"
         },
         {
           "value": "sakura",
@@ -293,14 +293,14 @@
       "type": "boolean",
       "default": true,
       "label": "显示链路",
-      "help": "绘制来自 Hub 探针记录的延迟链路。"
+      "help": "点击节点后展开 Hub 探针测得的互联链路。"
     },
     {
       "key": "showAsnLabels",
       "type": "boolean",
       "default": true,
       "label": "显示 ASN",
-      "help": "在选中链路的提示中显示自治系统编号。"
+      "help": "在节点提示、互联矩阵及选中链路中显示自治系统编号。"
     },
     {
       "key": "meshRefreshSec",

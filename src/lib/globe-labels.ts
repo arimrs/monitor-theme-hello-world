@@ -46,39 +46,6 @@ export function waypointCandidates({ x, y }: ScreenPoint, width: number, height:
   ])
 }
 
-export function popCandidates({ x, y }: ScreenPoint, width: number, height: number, rightFirst: boolean) {
-  return [20, 40].flatMap((gap) => {
-    const sides = [x + gap, x - width - gap]
-    if (!rightFirst) sides.reverse()
-    return [0, 28, -28, 56, -56, 84, -84].flatMap((dy) =>
-      sides.map((left) => ({ x: left, y: y + dy - height / 2 })),
-    )
-  })
-}
-
-// Test the visible polyline segments, including the space between sampled vertices.
-export function clearsRoute(box: LabelBox, points: readonly (ScreenPoint | null)[], padding: number) {
-  const left = box.x - padding
-  const right = box.x + box.width + padding
-  const top = box.y - padding
-  const bottom = box.y + box.height + padding
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1]
-    const b = points[i]
-    if (!a || !b) continue
-    if ((a.x < left && b.x < left) || (a.x > right && b.x > right) ||
-      (a.y < top && b.y < top) || (a.y > bottom && b.y > bottom)) continue
-    const dx = b.x - a.x
-    if (!dx) return false
-    const start = Math.max(0, Math.min((left - a.x) / dx, (right - a.x) / dx))
-    const end = Math.min(1, Math.max((left - a.x) / dx, (right - a.x) / dx))
-    const y1 = a.y + (b.y - a.y) * start
-    const y2 = a.y + (b.y - a.y) * end
-    if (Math.min(y1, y2) <= bottom && Math.max(y1, y2) >= top) return false
-  }
-  return true
-}
-
 export function arcLabelCandidates(
   points: { point: ScreenPoint; normal: ScreenPoint }[],
   width: number,

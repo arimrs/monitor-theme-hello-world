@@ -14,7 +14,6 @@ export function HeroTelemetryDeck({
   base,
   canShowFinance,
   canShowExpiry,
-  flat,
   siteName,
   group,
   connection,
@@ -25,7 +24,6 @@ export function HeroTelemetryDeck({
   stats: ReturnType<typeof meshStats>
   finance: ReturnType<typeof financeTotals>
   base: string
-  flat: boolean
   siteName: string
   group?: string
   connection: string
@@ -71,7 +69,7 @@ export function HeroTelemetryDeck({
       icon: Network,
       label: '互联链路',
       value: `${stats.measured} / ${stats.possible}`,
-      detail: flat ? '2D 绕路轨迹' : '3D 直连弧线',
+      detail: '已测链路 / 节点对',
     },
     ...(canShowFinance
       ? [
