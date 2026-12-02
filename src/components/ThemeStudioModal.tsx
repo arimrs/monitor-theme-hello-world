@@ -608,7 +608,7 @@ function AdminTools({
         <Chip tone={paused ? 'amber' : 'green'}>
           {pauseIncomplete ? '暂停未完成' : paused ? suspension.reason === 'manual' ? '已手动暂停' : '已暂停（切换主题托管）' : '运行中'}
         </Chip>
-        <p>通过此处切换主题会暂停本主题的全部互测，保留任务和历史。返回 Hello World 后，管理员打开主题即可自动恢复。在 Hub 后台切换前也可以在此手动暂停，返回后再手动恢复。</p>
+        <p>通过此处切换主题会移除本主题创建的 [MESH] 互测任务（其他自定义映射探针仅暂停分配），切换后其他主题不再显示 [MESH] 列表。切回 Hello World 后，管理员打开页面即自动重建并恢复互测；若从 Hub 后台切换，请先在此点击暂停。</p>
         <div className="mesh-port">
           <select className="control theme-picker" aria-label="目标 Hub 主题" value={target}
             onChange={(event) => setTarget(event.target.value)} disabled={busy || !themes?.length}>

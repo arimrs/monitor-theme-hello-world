@@ -276,8 +276,10 @@ function meshHub(t: TestContext, tasks: Task[], site: Record<string, unknown> = 
   const history = new Map(tasks.map(({ id }) => [id, [{ timestamp: 100, value: 21 }]]))
   const state = { site, selected: 'hello-world', rejectTask: 0, legacy: false, rejectConfig: false, rejectAssignment: false, concurrentNode: 0 }
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (body) writes.push([url, body])
+    else if (method === 'DELETE') writes.push([`DELETE ${url}`, undefined])
     if (url === configPath) {
       if (body && state.rejectConfig) return new Response(null, { status: 503 })
       if (body) state.site = body
@@ -291,6 +293,16 @@ function meshHub(t: TestContext, tasks: Task[], site: Record<string, unknown> = 
     if (url === '/api/settings') {
       state.selected = body.theme
       return Response.json({ ok: true })
+    }
+    const deleteId = method === 'DELETE' ? Number(/^\/api\/ping-tasks\/(\d+)$/.exec(url)?.[1]) : 0
+    if (deleteId) {
+      if (deleteId === state.rejectTask) return new Response(null, { status: 503 })
+      const index = tasks.findIndex((item) => item.id === deleteId)
+      if (index >= 0) {
+        tasks.splice(index, 1)
+        history.delete(deleteId)
+      }
+      return new Response(null, { status: 204 })
     }
     if (url === '/api/ping-tasks') {
       if (!body) return Response.json({ tasks })
@@ -325,23 +337,27 @@ function meshHub(t: TestContext, tasks: Task[], site: Record<string, unknown> = 
   return { state, writes, history }
 }
 
-test('suspend saves assignments first and changes only managed and mapped probes, retaining IDs and history', async (t) => {
+test('suspend deletes owned [MESH] tasks, unassigns custom mapped probes with history intact, and leaves unrelated probes untouched', async (t) => {
   const tasks = lifecycleTasks()
   const original = structuredClone(tasks)
   const { state, writes, history } = meshHub(t, tasks, { footerText: 'Test' })
-  const previousHistory = structuredClone(history)
   assert.deepEqual(identifyThemeMeshTasks(nodes, tasks, mapping).map(({ id }) => id), [10, 11, 12, 17])
   const result = await suspendMeshTasks(nodes, mapping, 'manual')
   assert.deepEqual([result.suspendedTasks, result.unassignedNodes, result.failures], [4, 5, []])
-  assert.deepEqual(writes.map(([url]) => url), [configPath, ...Array(4).fill('/api/ping-tasks')])
-  assert.deepEqual(writes[1][1], { ...original[0], nodes: [], base: [2, 3], auto_join: false })
+  assert.deepEqual(writes.map(([url]) => url), [
+    configPath, 'DELETE /api/ping-tasks/10', 'DELETE /api/ping-tasks/11', 'DELETE /api/ping-tasks/17', '/api/ping-tasks',
+  ])
+  assert.deepEqual(writes[4][1], { ...original[2], nodes: [], base: [1, 2], auto_join: false })
   assert.deepEqual(parseMeshSuspension(result.configPatch.meshSuspendedJson), {
-    paused: true, reason: 'manual', tasks: { 10: [2, 3], 11: [1], 12: [1, 2], 17: [] },
+    paused: true, reason: 'manual', tasks: { 12: [1, 2] },
   })
   assert.deepEqual(state.site, { footerText: 'Test', ...result.configPatch })
-  assert.deepEqual(tasks.slice(3, 7), original.slice(3, 7))
-  assert.deepEqual(history, previousHistory)
-  assert.deepEqual(tasks.map(({ id }) => id), original.map(({ id }) => id))
+  assert.deepEqual(tasks.map(({ id }) => id), [12, 13, 14, 15, 16])
+  assert.deepEqual(tasks.slice(1), original.slice(3, 7))
+  assert.equal(history.has(10), false)
+  assert.equal(history.has(11), false)
+  assert.equal(history.has(17), false)
+  assert.equal(history.has(12), true)
 })
 
 test('implicit IP reuse never claims known carrier or international probes', () => {
@@ -366,7 +382,7 @@ test('theme switch validates the target and waits for all unassignments, includi
   await assert.rejects(switchHubTheme('default', nodes, mapping))
   assert.equal(writes.length, 1)
   state.rejectConfig = false
-  state.rejectTask = 11
+  state.rejectTask = 12
   await assert.rejects(switchHubTheme('default', nodes, mapping), /主题切换已停止/)
   assert.equal(state.selected, 'hello-world')
   state.rejectTask = 0
@@ -377,9 +393,8 @@ test('theme switch validates the target and waits for all unassignments, includi
   assert.equal(state.selected, 'default')
   assert.deepEqual(writes.slice(-3).map(([url]) => url), [configPath, '/api/ping-tasks', '/api/settings'])
   assert.deepEqual(writes.at(-1)?.[1], { theme: 'default' })
-  assert.deepEqual(parseMeshSuspension(result.configPatch.meshSuspendedJson)?.tasks, {
-    10: [2, 3], 11: [1, 3], 12: [1, 2], 17: [],
-  })
+  assert.deepEqual(parseMeshSuspension(result.configPatch.meshSuspendedJson)?.tasks, { 12: [1, 2, 3] })
+  assert.deepEqual(tasks.map(({ id }) => id), [12, 13, 14, 15, 16])
 })
 
 test('manual resume retries interrupted writes, supports the legacy Hub and accounts for the per-node cap', async (t) => {

@@ -89,15 +89,19 @@ function mappedPeer(task: Task, mapping: Record<string, unknown>) {
   }
 }
 
+function isOwnedMeshTask(nodes: Node[], task: Task) {
+  const name = task.name.trim()
+  const managed = managedMeshName.exec(name)
+  if (managed && positiveId(Number(managed[1]))) return true
+  return nodes.some((node) => meshTaskName(node.name).toLowerCase() === name.toLowerCase())
+}
+
 export function identifyThemeMeshTasks(nodes: Node[], tasks: Task[], mapping: Record<string, unknown>) {
   const ids = new Set(fleetIds(nodes))
-  const legacyNames = new Set(nodes.map(({ name }) => meshTaskName(name).toLowerCase()))
   return tasks.filter((task) => {
-    const name = task.name.trim()
-    const managed = managedMeshName.exec(name)
+    if (isOwnedMeshTask(nodes, task)) return true
     const peer = mappedPeer(task, mapping)
-    return (managed && positiveId(Number(managed[1]))) || legacyNames.has(name.toLowerCase()) ||
-      (peer !== undefined && ids.has(peer))
+    return peer !== undefined && ids.has(peer)
   })
 }
 
@@ -464,19 +468,24 @@ function checkedSuspension(value: string) {
 
 async function suspendMeshTasksUnlocked(nodes: Node[], mapping: Record<string, unknown>, reason: MeshSuspension['reason']) {
   const tasks = await getTasks()
-  let active: Task[] = []
+  let toDelete: Task[] = []
+  let toUnassign: Task[] = []
   let effectiveMapping = mapping
   let snapshotJson = '{}'
   const savedIds = new Set<number>()
-  // Persist the complete recovery data before removing any assignments.
+  // Persist the recovery state before deleting owned [MESH] tasks or unassigning mapped probes.
   await saveConfig((site) => {
     const previous = checkedSuspension(site.meshSuspendedJson)
     const snapshot = { ...previous?.tasks }
     effectiveMapping = { ...mapping, ...jsonObject(site.meshProbeMappingJson) }
     const managed = new Set(identifyThemeMeshTasks(nodes, tasks, effectiveMapping))
-    active = tasks.filter((task) => (managed.has(task) || Object.hasOwn(snapshot, task.id)) &&
+    toDelete = tasks.filter((task) => managed.has(task) && isOwnedMeshTask(nodes, task))
+    const deleteIds = new Set(toDelete.map((task) => task.id))
+    toUnassign = tasks.filter((task) =>
+      !deleteIds.has(task.id) && (managed.has(task) || Object.hasOwn(snapshot, task.id)) &&
       (task.nodes.length > 0 || task.auto_join))
-    for (const task of active) {
+    for (const task of toDelete) delete snapshot[task.id]
+    for (const task of toUnassign) {
       snapshot[task.id] = [...new Set([...(snapshot[task.id] ?? []), ...task.nodes])]
     }
     snapshotJson = JSON.stringify({ paused: true, reason, tasks: snapshot } satisfies MeshSuspension)
@@ -487,7 +496,20 @@ async function suspendMeshTasksUnlocked(nodes: Node[], mapping: Record<string, u
   let suspendedTasks = 0
   let unassignedNodes = 0
   const failures: string[] = []
-  for (const task of active) {
+  for (const task of toDelete) {
+    try {
+      await api(`/api/ping-tasks/${task.id}`, { method: 'DELETE' })
+      suspendedTasks++
+      unassignedNodes += task.nodes.length
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) {
+        suspendedTasks++
+        continue
+      }
+      failures.push(`${task.name}：${(error as Error).message}`)
+    }
+  }
+  for (const task of toUnassign) {
     try {
       await api('/api/ping-tasks', requestJson('POST', { ...task, nodes: [], auto_join: false, base: task.nodes }))
       suspendedTasks++
@@ -501,8 +523,11 @@ async function suspendMeshTasksUnlocked(nodes: Node[], mapping: Record<string, u
       const current = await getTasks()
       const managed = new Set(identifyThemeMeshTasks(nodes, current, effectiveMapping))
       for (const task of current) {
-        if ((managed.has(task) || savedIds.has(task.id)) && (task.nodes.length || task.auto_join))
+        if (managed.has(task) && isOwnedMeshTask(nodes, task)) {
+          failures.push(`${task.name}：未能移除，请重试暂停`)
+        } else if ((managed.has(task) || savedIds.has(task.id)) && (task.nodes.length || task.auto_join)) {
           failures.push(`${task.name}：仍有分配，请重试暂停`)
+        }
       }
     } catch (error) {
       failures.push(`无法验证探针状态：${(error as Error).message}`)
