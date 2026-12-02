@@ -558,8 +558,18 @@ export function GlobeCanvas({
     if (drag.passive || (!hit && overEndpoint(event))) return
     if (hit?.beacon) {
       const id = String(hit.beacon.node.id)
-      if (id === focus) clearSelection()
-      else selectNode(id, false)
+      if (!focus) {
+        selectNode(id, false)
+      } else if (id === focus) {
+        clearSelection()
+      } else if (id === peerId) {
+        setPeerId(undefined)
+        clearHover()
+      } else {
+        const pairLink = pairs.get(JSON.stringify([focus, id])) ?? pairs.get(JSON.stringify([id, focus]))
+        if (pairLink) selectPair(pairLink, focus)
+        else selectNode(id, false)
+      }
     } else if (hit?.arc) selectPair(hit.arc, focus)
     else clearSelection()
   }
@@ -658,7 +668,18 @@ export function GlobeCanvas({
             <strong className="geo-label">{flag(hover.beacon.node.country)} {hover.beacon.node.name}</strong>
             <small className="geo-label">{formatGeoLocation(hover.beacon.geo.city, hover.beacon.node.country)}</small>
             {config.showAsnLabels && <small className="tooltip-asn">{hover.beacon.asn || 'ASN 未知'}</small>}
-            <small>{String(hover.beacon.node.id) === focus ? '点击收起连线' : '点击展开连线'}</small>
+            <small>{
+              !focus
+                ? '点击展开连线'
+                : String(hover.beacon.node.id) === focus
+                  ? '点击收起连线'
+                  : String(hover.beacon.node.id) === peerId
+                    ? '点击返回单点扇出'
+                    : (pairs.has(JSON.stringify([focus, String(hover.beacon.node.id)])) ||
+                        pairs.has(JSON.stringify([String(hover.beacon.node.id), focus])))
+                      ? '点击查看两点直连'
+                      : '点击切换节点'
+            }</small>
           </div>
         )}
         <div className="stage-bottom" ref={stageBottom}>
@@ -678,7 +699,11 @@ export function GlobeCanvas({
               <div className={selected ? 'hud map-legend pin-banner' : 'hud map-legend'}>
                 {selected ? (
                   <>
-                    <span role="status" title={selected.name}>已选中 · {selected.name} · 点击空白收起</span>
+                    <span role="status" title={peer ? `${selected.name} ⇄ ${peer.name}` : selected.name}>
+                      {peer
+                        ? `两点直连 · ${selected.name} ⇄ ${peer.name}`
+                        : `已选中 · ${selected.name} · 再点另一节点看两点直连`}
+                    </span>
                     <button className="icon-button" aria-label="清除节点选择" onClick={clearSelection}><X size={14} /></button>
                   </>
                 ) : (

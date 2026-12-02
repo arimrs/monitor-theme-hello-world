@@ -601,9 +601,11 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     ctx.fillText(text, box.x + 5, box.y + box.height / 2)
   }
 
+  const pairedRoute = view.pair ? routes.find(({ link }) => link.key === view.pair) : undefined
+  const activeEndpoints = new Set([view.focus, pairedRoute?.sourceId, pairedRoute?.targetId].filter(Boolean))
   for (const [index, point] of beaconLocations.entries()) {
     const id = String(point.beam.node.id)
-    drawBeacon(ctx, point, id === view.focus, peers.has(id), light, motion ? timePhase + index * 0.41 : undefined)
+    drawBeacon(ctx, point, activeEndpoints.has(id), peers.has(id), light, motion ? timePhase + index * 0.41 : undefined)
   }
   ctx.globalAlpha = 1
   ctx.font = pillFont
