@@ -22,13 +22,13 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.deepEqual(validateManifest(manifest), [])
   assert.equal(manifest.short, 'hello-world')
   assert.equal(manifest.version, pkg.version)
-  assert.equal(defaults.globeMode, 'liquid-globe')
+  assert.equal(defaults.globeMode, 'raster-globe')
   assert.equal(defaults.globeAutoRotate, true)
-  assert.equal(defaults.accentPreset, 'glacier')
-  assert.equal(defaults.auroraPreset, 'nebula')
+  assert.equal(defaults.accentPreset, 'emerald')
+  assert.equal(defaults.auroraPreset, 'emerald')
   assert.equal(defaults.liquidGlassEnabled, true)
   assert.equal(defaults.glassBlur, 20)
-  assert.equal(defaults.glassOpacity, 62)
+  assert.equal(defaults.glassOpacity, 76)
   assert.equal(defaults.glassSaturation, 155)
   assert.equal(defaults.liquidRefraction, true)
   assert.equal(defaults.rasterOverlayIntensity, 0)
@@ -141,7 +141,7 @@ test('config save reads raw state, removes defaults and preserves future or unkn
     calls.push({ path, init })
     return init?.method === 'PUT'
       ? new Response('{"ok":true}')
-      : new Response('{"themeMode":"light","bgDim":17,"future":4,"alertEnabled":true}')
+      : new Response('{"themeMode":"dark","bgDim":17,"future":4,"alertEnabled":true}')
   })
   await saveConfig({ themeMode: defaults.themeMode, alertEnabled: false, glassBlur: 22 })
   assert.equal(calls.length, 2)
@@ -174,7 +174,7 @@ test('PUT errors keep the actual text in the rejected result', async (t) => {
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
     init.method === 'PUT' ? new Response('请先安装这个主题', { status: 400 }) : new Response('{}'),
   )
-  await assert.rejects(saveConfig({ themeMode: 'light' }), { message: '请先安装这个主题' })
+  await assert.rejects(saveConfig({ themeMode: 'dark' }), { message: '请先安装这个主题' })
 })
 
 test('tone follows OS and UTC+8 daylight boundaries', () => {

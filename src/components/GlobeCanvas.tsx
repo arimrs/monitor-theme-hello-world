@@ -610,7 +610,12 @@ export function GlobeCanvas({
   return (
     <>
       <div className="globe-stage">
-        <div className="glass globe" ref={viewport} data-view={matrix ? 'matrix' : 'topology'}>
+        <div
+          className={flat || matrix ? 'glass globe' : 'globe globe-open'}
+          ref={viewport}
+          data-view={matrix ? 'matrix' : 'topology'}
+          data-mode={config.globeMode}
+        >
           <canvas
             ref={canvas}
             aria-label="全球网络拓扑，方向键旋转，加减键缩放"

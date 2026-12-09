@@ -6,12 +6,8 @@ import {
   ArrowUpRight,
   Check,
   Columns3,
-  Cpu,
-  HardDrive,
-  MemoryStick,
   Network,
   Server,
-  Workflow,
 } from 'lucide-react'
 import { categoryFor } from '../lib/backhaul'
 import { cardLatencyRows, type parseCardLatencyRules } from '../lib/cardLatency'
@@ -72,54 +68,65 @@ export function AsnBadge({ node, meta }: { node: Node; meta?: NodeMeta }) {
   )
 }
 
+function gaugeColor(value: number | null) {
+  if (value === null) return 'var(--dim)'
+  if (value >= 90) return 'var(--red)'
+  if (value >= 75) return 'var(--amber)'
+  return 'var(--green)'
+}
+
 export function LiveGauges({ node }: { node: Node }) {
   const data = node.metrics
   const gauges = [
     {
       label: 'CPU',
-      color: 'var(--accent)',
-      icon: Cpu,
       value: loadPercent(node),
-      detail: finite(node.cpu_cores) && node.cpu_cores > 0 ? `${node.cpu_cores} 核` : '',
+      detail: finite(node.cpu_cores) && node.cpu_cores > 0 ? `${node.cpu_cores} 核` : '—',
     },
     {
       label: '内存',
-      color: 'var(--cyan)',
-      icon: MemoryStick,
       value: memoryPercent(node),
-      detail: finite(data?.mem_total) ? bytes(data.mem_total) : '',
+      detail:
+        finite(data?.mem_used) && finite(data?.mem_total)
+          ? `${bytes(data.mem_used)} / ${bytes(data.mem_total)}`
+          : finite(data?.mem_total)
+            ? bytes(data.mem_total)
+            : '—',
     },
     {
       label: '磁盘',
-      color: 'var(--blue)',
-      icon: HardDrive,
       value: percentage(data?.disk_used, data?.disk_total),
-      detail: finite(data?.disk_total) ? bytes(data.disk_total) : '',
+      detail:
+        finite(data?.disk_used) && finite(data?.disk_total)
+          ? `${bytes(data.disk_used)} / ${bytes(data.disk_total)}`
+          : finite(data?.disk_total)
+            ? bytes(data.disk_total)
+            : '—',
     },
     {
       label: 'Swap',
-      color: 'var(--rose)',
-      icon: LayersIcon,
       value: percentage(data?.swap_used, data?.swap_total),
-      detail: finite(data?.swap_total) ? bytes(data.swap_total) : '',
+      detail:
+        finite(data?.swap_used) && finite(data?.swap_total) && data.swap_total > 0
+          ? `${bytes(data.swap_used)} / ${bytes(data.swap_total)}`
+          : '—',
     },
   ]
   return (
     <div className="gauges">
-      {gauges.map(({ label, color, icon: Icon, value, detail }) => (
+      {gauges.map(({ label, value, detail }) => (
         <div className="gauge" key={label}>
           <div>
-            <Icon size={13} />
             <span>{label}</span>
-            <small title={detail}>{value === null ? '—' : `${value.toFixed(1)}%`}</small>
+            <small>{value === null ? '—' : `${value.toFixed(1)}%`}</small>
           </div>
-          <Bar value={value} color={color} />
+          <Bar value={value} color={gaugeColor(value)} />
+          <span className="gauge-sub" title={detail}>{detail}</span>
         </div>
       ))}
     </div>
   )
 }
-const LayersIcon = Workflow
 
 export function LiveTraffic({ node }: { node: Node }) {
   const rx = node.metrics?.net_rx,
@@ -199,42 +206,46 @@ export const NodeCard = memo(function NodeCard({
     },
     [rules, probes, node, nodes, mapping],
   )
+  const state = status(node)
+  const peer = asnFor(node, meta)
   return (
     <Glass className="node-card">
       <div className="node-card-header">
-        <div className="node-flag" aria-label={str(node.country) || '地区未知'}>
-          {flag(node.country)}
-        </div>
+        <span
+          className={`signal-dot card-status-dot tone-${state.tone}`}
+          title={state.hint !== null ? `${state.label} · ${duration(state.hint)}` : state.label}
+        />
         <div className="node-identity">
           <h3>
             <button className="node-link" onClick={() => onOpen(node.id)} title={node.name}>
               {node.name}
             </button>
           </h3>
-          <div className="node-tags">
-            <AsnBadge node={node} meta={meta} />
-            {str(node.group) && <Chip>{str(node.group)}</Chip>}
-            {location && <small className="geo-label" title={location}>{location}</small>}
-          </div>
         </div>
-        <button
-          type="button"
-          className="icon-button compare-toggle"
-          aria-label={'对比 ' + node.name}
-          title="加入节点对比"
-          disabled={compareDisabled && !compared}
-          aria-pressed={compared}
-          onClick={() => toggleCompare(String(node.id))}
-        >
-          {compared ? <Check size={14} /> : <Columns3 size={14} />}
-        </button>
-        <button className="icon-button card-arrow" aria-label={`查看 ${node.name} 详情`} onClick={() => onOpen(node.id)}>
-          <ArrowUpRight size={17} />
-        </button>
+        <div className="card-header-actions">
+          <button
+            type="button"
+            className="icon-button compare-toggle"
+            aria-label={'对比 ' + node.name}
+            title="加入节点对比"
+            disabled={compareDisabled && !compared}
+            aria-pressed={compared}
+            onClick={() => toggleCompare(String(node.id))}
+          >
+            {compared ? <Check size={13} /> : <Columns3 size={13} />}
+          </button>
+          <button className="icon-button card-arrow" aria-label={`查看 ${node.name} 详情`} onClick={() => onOpen(node.id)}>
+            <ArrowUpRight size={15} />
+          </button>
+          <span className="node-flag-inline" aria-label={str(node.country) || '地区未知'}>
+            {flag(node.country)}
+          </span>
+        </div>
       </div>
-      <div className="node-subtitle">
-        <NodeStatus node={node} />
-        {str(node.os) && <span title={str(node.os)}>{str(node.os)}</span>}
+      <div className="node-meta-line">
+        {location && <small className="geo-label" title={location}>{location}</small>}
+        {peer.asn && <span className="meta-asn" title={peer.org || peer.asn}>{peer.asn}</span>}
+        {str(node.os) && <span className="meta-os" title={str(node.os)}>{str(node.os)}</span>}
       </div>
       {remark && <p className="node-remark">{remark}</p>}
       <LiveGauges node={node} />

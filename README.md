@@ -40,7 +40,7 @@
 https://github.com/arimrs/monitor-theme-hello-world
 ```
 
-手动安装时，从 Releases 下载 `v2.0.0` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
+手动安装时，从 Releases 下载 `v2.1.1` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
 
 ```bash
 mkdir -p /opt/monitor/data/themes/hello-world

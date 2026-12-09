@@ -13,7 +13,7 @@
     {
       "key": "themeMode",
       "type": "select",
-      "default": "dark",
+      "default": "light",
       "label": "亮暗色调",
       "help": "北京时间每日 07:00 至 19:00 为浅色。",
       "options": [
@@ -38,7 +38,7 @@
     {
       "key": "accentPreset",
       "type": "select",
-      "default": "glacier",
+      "default": "emerald",
       "label": "强调色",
       "help": "选用一款预设主题色。",
       "options": [
@@ -132,7 +132,7 @@
     {
       "key": "glassOpacity",
       "type": "number",
-      "default": 62,
+      "default": 76,
       "label": "玻璃不透明度",
       "help": "面板着色的不透明度。",
       "min": 18,
@@ -187,7 +187,7 @@
     {
       "key": "auroraPreset",
       "type": "select",
-      "default": "nebula",
+      "default": "emerald",
       "label": "极光预设",
       "help": "选择动态极光的色彩。",
       "options": [
@@ -259,7 +259,7 @@
     {
       "key": "globeMode",
       "type": "select",
-      "default": "liquid-globe",
+      "default": "raster-globe",
       "label": "地球模式",
       "help": "选择三维地球样式或平面投影。",
       "options": [

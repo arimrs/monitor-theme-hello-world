@@ -444,7 +444,7 @@ async function captureConnected(page) {
   await page.keyboard.press('Escape')
   await inspector.waitFor({ state: 'hidden' })
   await checkTopology(page)
-  await page.getByRole('button', { name: '3D 液态地球' }).click()
+  await page.getByRole('button', { name: '3D 光栅地球' }).click()
 }
 
 async function checkProgressiveSelection() {
@@ -533,7 +533,7 @@ async function checkGlass(page) {
   const toggle = page.getByRole('checkbox', { name: /^液态玻璃/ })
   await toggle.waitFor()
   const read = () => page.evaluate(() =>
-    ['.app-header', '.telemetry-deck', '.stage-switch', 'dialog.drawer'].map((selector) => {
+    ['.app-header', '.deck-tile', '.stage-switch', 'dialog.drawer'].map((selector) => {
       const style = getComputedStyle(document.querySelector(selector))
       return { filter: style.backdropFilter, background: style.backgroundColor }
     }),

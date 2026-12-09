@@ -1,5 +1,4 @@
 import { Activity, ArrowDown, Database, History, Network, Radio, Wallet, CalendarDays } from 'lucide-react'
-import { Glass } from './UI'
 import { amount, bytes } from '../lib/protocol'
 import { currency, financeTotals } from '../lib/finance'
 import { meshStats, latencyText, lossText } from '../lib/mesh'
@@ -86,8 +85,8 @@ export function HeroTelemetryDeck({
         : []),
   ]
   return (
-    <Glass className="telemetry-deck">
-      <header>
+    <section className="telemetry-deck" aria-label={siteName}>
+      <header className="deck-header">
         <span className="deck-live">
           {connection === 'live' ? '实时' : connection === 'polling' ? '轮询' : '连接中'}
         </span>
@@ -99,10 +98,10 @@ export function HeroTelemetryDeck({
       </header>
       <div className="deck-grid">
         {cells.map(({ icon: Icon, label, value, detail, badge }) => (
-          <article key={label}>
+          <article key={label} className="glass deck-tile">
             <span className="deck-label">
-              <Icon size={14} aria-hidden="true" />
-              {label}
+              <span>{label}</span>
+              <Icon size={15} aria-hidden="true" />
             </span>
             <b>{loaded ? value : '—'}</b>
             <small>{detail}</small>
@@ -110,6 +109,6 @@ export function HeroTelemetryDeck({
           </article>
         ))}
       </div>
-    </Glass>
+    </section>
   )
 }
