@@ -552,6 +552,7 @@ async function zoomedCaptures(page) {
   for (const [mode, path] of [
     ['2D 互联地图', 'desktop-2d-zoomed-route.png'],
     ['3D 大气地球', 'desktop-3d-zoomed.png'],
+    ['3D 光栅地球', 'desktop-3d-raster-zoomed.png'],
   ]) {
     await page.getByRole('button', { name: mode }).click()
     const zoom = page.getByRole('button', { name: '放大地球' })

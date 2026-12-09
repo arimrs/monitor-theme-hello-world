@@ -277,7 +277,7 @@ test('an unmeasured pair draws both active halos without an arc', (t) => {
   const halos: number[] = []
   const { arcs } = renderGlobe(mockCanvas([], [], halos), { beacons: beacons.slice(0, 3), links: [] },
     { ...testView, mode: 'liquid-globe', focus: '1', peer: '2' })
-  assert.deepEqual(halos, [22, 22, 14])
+  assert.deepEqual(halos, [13.5, 13.5, 8])
   assert.deepEqual(arcs, [])
 })
 

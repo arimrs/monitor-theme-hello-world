@@ -1,6 +1,7 @@
 import { geoEquirectangular, geoGraticule, geoOrthographic, geoPath } from 'd3-geo'
-import { shadedEarth } from './earth-relief'
-import { worldPolygons } from '../data/worldPolygons'
+import { shadedEarthViewport } from './earth-relief'
+import { WORLD_POLY_SCALE, worldPolygons } from '../data/worldPolygons'
+import { WORLD_BORDER_SCALE, worldBorders } from '../data/worldBorders'
 import { worldDots } from '../data/worldDots'
 import { cityNameEn, greatCircle, unit, type Vector } from './geo'
 import { arcLabelCandidates, clearSpace, dotBox, placeLabel, waypointCandidates, type LabelBox } from './globe-labels'
@@ -48,11 +49,11 @@ export type View = {
 const rad = Math.PI / 180
 const tau = Math.PI * 2
 const tones: Record<string, string> = {
-  green: '#5ee0b1',
-  cyan: '#7dd3fc',
-  amber: '#f5ba62',
-  rose: '#f59ab6',
-  red: '#fb7185',
+  green: '#34d399',
+  cyan: '#60a5fa',
+  amber: '#f59e0b',
+  rose: '#f472b6',
+  red: '#f87171',
 }
 const lightTones: Record<string, string> = {
   green: '#047857',
@@ -170,14 +171,54 @@ export function dragDeltaToViewDelta(dx: number, dy: number, view: Dimensions & 
   return { lon: -dx * horizontalRate, lat: dy * rate }
 }
 
-// Coastline clipping at the horizon and antimeridian uses the same spherical camera as the nodes.
+function decodeDelta(encoded: number[], scale: number): [number, number][] {
+  const out: [number, number][] = new Array(encoded.length / 2)
+  let x = 0
+  let y = 0
+  for (let i = 0, k = 0; i < encoded.length; i += 2, k++) {
+    x += encoded[i]
+    y += encoded[i + 1]
+    out[k] = [x / scale, y / scale]
+  }
+  return out
+}
+
+function decimateRing(ring: [number, number][], minDistSq: number): [number, number][] {
+  if (ring.length <= 6) return ring
+  const out: [number, number][] = [ring[0]]
+  let last = ring[0]
+  for (let i = 1; i < ring.length - 1; i++) {
+    const pt = ring[i]
+    const dx = pt[0] - last[0]
+    const dy = pt[1] - last[1]
+    if (dx * dx + dy * dy >= minDistSq) {
+      out.push(pt)
+      last = pt
+    }
+  }
+  out.push(ring[ring.length - 1])
+  return out.length >= 4 ? out : ring
+}
+
+// Natural Earth 1:50m coastlines & interior international borders clipped by the exact spherical camera.
+const decodedPolygons = worldPolygons.map((poly) => poly.map((ring) => decodeDelta(ring, WORLD_POLY_SCALE)))
 const geography = {
   type: 'MultiPolygon' as const,
-  coordinates: worldPolygons.map((ring) => [
-    Array.from({ length: ring.length / 2 }, (_, i) => [ring[i * 2] / 10, ring[i * 2 + 1] / 10]),
-  ]),
+  coordinates: decodedPolygons,
 }
-const gridLines = geoGraticule().step([30, 15])()
+// Simplified interactive geometry (~2,100 vertices) sustains 60 Hz during active spin/zoom; full 50m renders when settled.
+const geographyInteractive = {
+  type: 'MultiPolygon' as const,
+  coordinates: decodedPolygons
+    .filter((poly) => poly[0].length >= 16)
+    .map((poly) => [decimateRing(poly[0], 0.65 * 0.65)]),
+}
+const countryBorders = {
+  type: 'MultiLineString' as const,
+  coordinates: worldBorders.map((line) => decodeDelta(line, WORLD_BORDER_SCALE)),
+}
+const gridLinesCoarse = geoGraticule().step([30, 15])()
+const gridLinesFine = geoGraticule().step([10, 10])()
 const worldDotVectors: Vector[] = Array.from({ length: worldDots.length / 2 }, (_, i) =>
   unit(worldDots[i * 2], worldDots[i * 2 + 1]),
 )
@@ -197,6 +238,7 @@ function drawEarth(
   const { width, height, mode, light } = view
   const flat = mode === 'raster-flat',
     raster = mode === 'raster-globe',
+    liquid = mode === 'liquid-globe',
     atmosphere = mode === 'nebula-globe',
     moving = Boolean(view.interactive)
   const key = [
@@ -231,64 +273,141 @@ function drawEarth(
           .scale(mapScale(view) / rad)
           .translate([cx, cy + view.lat * mapScale(view)])
       : geoOrthographic().rotate([-view.lon, -view.lat]).scale(radius).translate([cx, cy])
-    const path = geoPath(projection.precision(moving ? 1.2 : 0.45), g)
+    const path = geoPath(projection.precision(moving ? 2.0 : 0.35), g)
+    const activeLand = moving ? geographyInteractive : geography
     if (!flat) {
       g.save()
       g.translate(cx, cy + radius * 0.94)
-      g.scale(1, 0.19)
-      const shadow = g.createRadialGradient(0, 0, 0, 0, 0, radius * 1.08)
-      shadow.addColorStop(0, light ? '#24486948' : '#030812b0')
-      shadow.addColorStop(0.65, light ? '#24486921' : '#03081255')
-      shadow.addColorStop(1, '#00000000')
+      g.scale(1, 0.18)
+      const shadow = g.createRadialGradient(0, 0, 0, 0, 0, radius * 1.06)
+      shadow.addColorStop(0, light ? 'rgba(15, 23, 42, 0.20)' : 'rgba(2, 6, 14, 0.64)')
+      shadow.addColorStop(0.65, light ? 'rgba(15, 23, 42, 0.08)' : 'rgba(2, 6, 14, 0.28)')
+      shadow.addColorStop(1, 'rgba(0, 0, 0, 0)')
       g.fillStyle = shadow
-      disc(g, 0, 0, radius * 1.08)
+      disc(g, 0, 0, radius * 1.06)
       g.restore()
     }
+
+    // Architectural cartographic ocean base
     const ocean = flat
       ? g.createLinearGradient(0, 0, width, height)
-      : g.createRadialGradient(cx - radius * 0.4, cy - radius * 0.48, 0, cx, cy, radius)
-    ocean.addColorStop(0, light ? (flat ? '#edf6fcb0' : '#e8f3fc') : (flat ? '#11224391' : '#1b3457'))
-    ocean.addColorStop(1, light ? (flat ? '#cadbf29c' : '#adc9e3') : (flat ? '#0912218c' : '#091426'))
+      : g.createRadialGradient(cx - radius * 0.36, cy - radius * 0.42, 0, cx, cy, radius)
+    if (raster || flat) {
+      ocean.addColorStop(0, light ? (flat ? '#e6eef5' : '#e2ebf3') : (flat ? '#0d141f' : '#111a27'))
+      ocean.addColorStop(1, light ? (flat ? '#d4e1ec' : '#c9d7e5') : (flat ? '#080d14' : '#080d15'))
+    } else {
+      ocean.addColorStop(0, light ? '#dce9f5' : '#15273e')
+      ocean.addColorStop(1, light ? '#b8cee3' : '#08101c')
+    }
     g.fillStyle = ocean
     if (flat) g.fillRect(0, 0, width, height)
     else disc(g, cx, cy, radius)
 
-    const land = g.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
-    land.addColorStop(0, light ? '#9bbbd0' : '#355979')
-    land.addColorStop(1, light ? '#7c9ab8' : '#243b59')
-    g.fillStyle = land
-    g.beginPath()
-    path(geography)
-    g.fill()
-    if (texture && (atmosphere || mode === 'liquid-globe')) {
-      g.save()
-      if (!atmosphere) {
-        g.clip()
-        g.globalCompositeOperation = 'soft-light'
-        g.globalAlpha = 0.28
-      } else g.globalAlpha = 1
-      g.drawImage(
-        shadedEarth(texture, view.lon, view.lat, radius * 2, view.dpr, moving),
-        cx - radius,
-        cy - radius,
-        radius * 2,
-        radius * 2,
-      )
-      g.restore()
+    // Subtle graticule behind land for flat/vector modes
+    const activeGrid = view.zoom >= 2.0 ? gridLinesFine : gridLinesCoarse
+    if (!atmosphere || !texture) {
+      g.strokeStyle = light ? 'rgba(30, 50, 76, 0.11)' : 'rgba(148, 173, 201, 0.10)'
+      g.lineWidth = view.zoom >= 2.0 ? 0.45 : 0.55
+      g.beginPath()
+      path(activeGrid)
+      g.stroke()
     }
-    g.strokeStyle = atmosphere && texture
-      ? (light ? '#18364d80' : '#b9d1e073')
-      : (light ? '#556f87' : '#456687')
-    g.lineWidth = flat ? 0.65 : 0.8
-    g.stroke()
-    g.strokeStyle = light ? '#253e592b' : '#aec9e126'
-    g.lineWidth = 0.55
-    g.beginPath()
-    path(gridLines)
-    g.stroke()
-    if (raster && view.zoom < 1.35) {
-      g.fillStyle = light ? '#213d5940' : '#aec9e138'
-      const dotRadius = 0.7
+
+    // 50m Landmasses (skipped when Atmosphere texture covers the entire sphere)
+    if (!atmosphere || !texture) {
+      const land = g.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
+      if (raster || flat) {
+        land.addColorStop(0, light ? '#f8fafc' : '#243244')
+        land.addColorStop(1, light ? '#edf2f7' : '#182230')
+      } else {
+        land.addColorStop(0, light ? '#cedbe6' : '#263b52')
+        land.addColorStop(1, light ? '#b4c6d8' : '#182739')
+      }
+      g.fillStyle = land
+      g.beginPath()
+      path(activeLand)
+      g.fill()
+    }
+
+    // Viewport-exact 4K Earth relief projection (full in Atmosphere, subtle tactile relief in Liquid & Raster)
+    if (texture && !flat && (atmosphere || !moving || liquid)) {
+      const patch = shadedEarthViewport(
+        texture,
+        view.lon,
+        view.lat,
+        cx,
+        cy,
+        radius,
+        width,
+        height,
+        view.dpr,
+        moving,
+      )
+      if (patch) {
+        g.save()
+        if (atmosphere) {
+          g.beginPath()
+          g.arc(cx, cy, radius, 0, tau)
+          g.clip()
+          g.globalAlpha = 1
+          g.drawImage(patch.canvas, patch.dx, patch.dy, patch.dw, patch.dh)
+        } else if (liquid) {
+          g.clip()
+          g.globalCompositeOperation = 'soft-light'
+          g.globalAlpha = light ? 0.24 : 0.34
+          g.drawImage(patch.canvas, patch.dx, patch.dy, patch.dw, patch.dh)
+        } else if (raster) {
+          // Subtle topographic micro-texture inside land polygons prevents flat vector look
+          g.clip()
+          g.globalCompositeOperation = light ? 'multiply' : 'soft-light'
+          g.globalAlpha = light ? 0.08 : 0.16
+          g.drawImage(patch.canvas, patch.dx, patch.dy, patch.dw, patch.dh)
+        }
+        g.restore()
+      }
+    }
+
+    // Crisp Natural Earth 1:50m coastlines (while Atmosphere spins unzoomed, 4K texture coastlines suffice for 60 Hz)
+    if (!atmosphere || !texture || !moving || view.zoom >= 1.35) {
+      if (atmosphere && texture) {
+        g.beginPath()
+        path(activeLand)
+      }
+      g.strokeStyle = atmosphere && texture
+        ? (light ? 'rgba(18, 42, 62, 0.28)' : 'rgba(210, 228, 244, 0.24)')
+        : (light ? 'rgba(65, 88, 114, 0.44)' : 'rgba(148, 173, 201, 0.44)')
+      g.lineWidth = atmosphere && texture ? 0.6 : (flat ? 0.72 : 0.82)
+      g.lineJoin = 'round'
+      g.stroke()
+    }
+
+    // Interior international country borders (drawn separately so coastlines are never double-stroked)
+    if (!moving || view.zoom >= 1.5) {
+      g.beginPath()
+      path(countryBorders)
+      g.strokeStyle = atmosphere && texture
+        ? (light ? 'rgba(24, 48, 70, 0.28)' : 'rgba(224, 236, 248, 0.24)')
+        : (light ? 'rgba(84, 106, 132, 0.26)' : 'rgba(130, 154, 182, 0.24)')
+      g.lineWidth = view.zoom >= 1.8 ? 0.65 : 0.5
+      g.stroke()
+    }
+
+    // Graticule on top of satellite relief (ultra subtle)
+    if (atmosphere && texture && !moving) {
+      g.strokeStyle = light ? 'rgba(255, 255, 255, 0.16)' : 'rgba(203, 222, 242, 0.11)'
+      g.lineWidth = 0.45
+      g.beginPath()
+      path(activeGrid)
+      g.stroke()
+    }
+
+    // Refined land dot matrix for raster mode (smoothly fades out as topographic borders take over on deep zoom)
+    if (raster && view.zoom < 1.85) {
+      const dotFade = view.zoom <= 1.25 ? 1 : Math.max(0, (1.85 - view.zoom) / 0.6)
+      g.fillStyle = light
+        ? `rgba(48, 74, 104, ${(0.22 * dotFade).toFixed(3)})`
+        : `rgba(176, 198, 222, ${(0.22 * dotFade).toFixed(3)})`
+      const dotRadius = 0.65
       g.beginPath()
       for (let i = 0; i < worldDotVectors.length; i++) {
         const v = worldDotVectors[i]
@@ -296,29 +415,31 @@ function drawEarth(
         if (v[1] * sinLat + forward * cosLat <= 0) continue
         const px = cx + radius * (v[0] * cosLon - v[2] * sinLon)
         const py = cy - radius * (v[1] * cosLat - forward * sinLat)
+        if (px < -2 || px > width + 2 || py < -2 || py > height + 2) continue
         g.moveTo(px + dotRadius, py)
         g.arc(px, py, dotRadius, 0, tau)
       }
       g.fill()
     }
+
     if (!flat) {
       if (!atmosphere || !texture) {
         const shade = g.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
-        shade.addColorStop(0, '#ffffff14')
-        shade.addColorStop(0.52, '#0f172a00')
-        shade.addColorStop(1, light ? '#0f172a22' : '#05081060')
+        shade.addColorStop(0, light ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.06)')
+        shade.addColorStop(0.5, 'rgba(15, 23, 42, 0)')
+        shade.addColorStop(1, light ? 'rgba(15, 23, 42, 0.14)' : 'rgba(2, 6, 14, 0.42)')
         g.fillStyle = shade
         disc(g, cx, cy, radius)
       }
-      g.strokeStyle = light ? 'rgba(15, 23, 42, 0.16)' : '#92acc54d'
+      g.strokeStyle = light ? 'rgba(15, 23, 42, 0.16)' : 'rgba(148, 173, 201, 0.24)'
       g.lineWidth = 1
       g.beginPath()
       g.arc(cx, cy, radius, 0, tau)
       g.stroke()
-      const rim = g.createRadialGradient(cx, cy, radius * 0.9, cx, cy, radius)
-      rim.addColorStop(0, '#ffffff00')
-      rim.addColorStop(0.86, light ? '#ffffff30' : '#ffffff0d')
-      rim.addColorStop(1, light ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.22)')
+      const rim = g.createRadialGradient(cx, cy, radius * 0.91, cx, cy, radius)
+      rim.addColorStop(0, 'rgba(255, 255, 255, 0)')
+      rim.addColorStop(0.84, light ? 'rgba(255, 255, 255, 0.16)' : (atmosphere ? 'rgba(130, 184, 236, 0.08)' : 'rgba(255, 255, 255, 0.03)'))
+      rim.addColorStop(1, light ? 'rgba(255, 255, 255, 0.42)' : (atmosphere ? 'rgba(148, 198, 246, 0.26)' : 'rgba(203, 218, 236, 0.14)'))
       g.fillStyle = rim
       disc(g, cx, cy, radius)
     }
@@ -329,16 +450,21 @@ function drawEarth(
 }
 
 const waypointRadius = 3.6
-const waypointFont = '600 12px "Inter Variable", "PingFang SC", "Microsoft YaHei", sans-serif'
-const pillFont = '700 12px "JetBrains Mono Variable", "Inter Variable", monospace'
+const waypointFont = '600 11.5px "Inter Variable", "PingFang SC", "Microsoft YaHei", sans-serif'
+const pillFont = '600 11.5px "JetBrains Mono Variable", "Inter Variable", monospace'
 
-function drawTag(ctx: CanvasRenderingContext2D, box: LabelBox, fill: string, border: string, radius = 5) {
-  ctx.fillStyle = fill
-  ctx.strokeStyle = border
-  ctx.lineWidth = 1
+function drawTag(ctx: CanvasRenderingContext2D, box: LabelBox, fill: string, border: string, radius = 6) {
   ctx.beginPath()
   ctx.roundRect(box.x, box.y, box.width, box.height, radius)
+  ctx.save()
+  ctx.shadowColor = 'rgba(2, 6, 14, 0.28)'
+  ctx.shadowBlur = 8
+  ctx.shadowOffsetY = 2
+  ctx.fillStyle = fill
   ctx.fill()
+  ctx.restore()
+  ctx.strokeStyle = border
+  ctx.lineWidth = 1
   ctx.stroke()
 }
 
@@ -350,40 +476,50 @@ function drawBeacon(
   light: boolean,
   time?: number,
 ) {
-  const color = active ? (light ? '#0284a8' : '#63e6ff')
-    : beam.node.online ? (light ? '#00845d' : '#47e8aa') : (light ? '#d74660' : '#ff7189')
-  const radius = active ? 22 : peer ? 17 : 14
+  const color = active ? (light ? '#0284c7' : '#38bdf8')
+    : beam.node.online ? (light ? '#059669' : '#10b981') : (light ? '#dc2626' : '#f43f5e')
+  const haloRadius = active ? 13.5 : peer ? 9.5 : 8
   const core = active ? 4.5 : peer ? 3.5 : 3
-  const halo = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  halo.addColorStop(0, color)
-  halo.addColorStop(0.24, color + (light ? '85' : 'b0'))
-  halo.addColorStop(0.56, color + (light ? '36' : '4d'))
+  const depth = Math.max(0, Math.min(1, (z - 0.08) / (0.25 - 0.08)))
+  const baseAlpha = 0.72 + 0.28 * depth * depth * (3 - 2 * depth)
+
+  // Subtle restrained optical halo (no oversized neon airbrush blur)
+  const halo = ctx.createRadialGradient(x, y, core * 0.6, x, y, haloRadius)
+  halo.addColorStop(0, color + (light ? '55' : '66'))
+  halo.addColorStop(0.5, color + (light ? '1a' : '22'))
   halo.addColorStop(1, color + '00')
   ctx.fillStyle = halo
-  const depth = Math.max(0, Math.min(1, (z - 0.08) / (0.25 - 0.08)))
-  ctx.globalAlpha = 0.65 + 0.35 * depth * depth * (3 - 2 * depth)
-  disc(ctx, x, y, radius)
+  ctx.globalAlpha = baseAlpha
+  disc(ctx, x, y, haloRadius)
 
-  ctx.strokeStyle = color
-  ctx.lineWidth = active ? 1.4 : 0.9
+  // Precision instrument reticle on active node
   if (active) {
-    ctx.globalAlpha = 0.9
+    ctx.strokeStyle = color
+    ctx.lineWidth = 1.25
+    ctx.globalAlpha = 0.85
     ctx.beginPath()
-    ctx.arc(x, y, 10, 0, tau)
+    ctx.arc(x, y, 8.8, 0, tau)
     ctx.stroke()
   }
-  if (time !== undefined) {
-    const phase = (time * 0.45) % 1
-    ctx.globalAlpha = (1 - phase) * 0.36
+  if (time !== undefined && active) {
+    const phase = (time * 0.42) % 1
+    ctx.strokeStyle = color
+    ctx.lineWidth = 1
+    ctx.globalAlpha = (1 - phase) * 0.28
     ctx.beginPath()
-    ctx.arc(x, y, (active ? 11 : 6) + phase * 5, 0, tau)
+    ctx.arc(x, y, 9 + phase * 6, 0, tau)
     ctx.stroke()
   }
-  ctx.globalAlpha = 1
+
+  // Crisp contrast casing + solid precision dot + subtle core pinpoint
+  ctx.globalAlpha = baseAlpha
+  ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.94)' : 'rgba(9, 14, 23, 0.88)'
+  disc(ctx, x, y, core + 1.35)
   ctx.fillStyle = color
-  disc(ctx, x, y, core + 1.3)
-  ctx.fillStyle = beam.node.online || active ? '#edfff8' : '#fff0f1'
   disc(ctx, x, y, core)
+  ctx.fillStyle = active ? '#f8fafc' : (light ? '#ffffffd8' : '#e2fdf3')
+  disc(ctx, x, y, active ? 1.8 : 1.1)
+  ctx.globalAlpha = 1
 }
 
 export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view: View): GlobeHits {
@@ -426,10 +562,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   const topSafe = view.topSafe ?? 62
   const bottomSafe = view.bottomSafe ?? 44
   const safe = { x: 6, y: topSafe, width: width - 12, height: height - topSafe - bottomSafe }
-  const contrast = light ? '#ffffff' : '#040d1a'
-  const tagFill = light ? '#ffffffec' : '#101829eb'
-  const tagBorder = light ? '#526c8d75' : '#c1d9ff65'
-  const passiveInk = light ? '#33475b' : '#b4c5d0'
+  const contrast = light ? '#ffffff' : '#080e18'
+  const tagFill = light ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 17, 27, 0.90)'
+  const tagBorder = light ? 'rgba(15, 23, 42, 0.16)' : 'rgba(203, 213, 225, 0.24)'
+  const passiveInk = light ? '#334155' : '#cbd5e1'
 
   const routes = (view.focus ? data.links : []).flatMap((link) => {
     if (!link.sourceGeo || !link.targetGeo) return []
@@ -565,11 +701,11 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   for (const [index, { link, points, active, tone, color }] of arcs.entries()) {
-    const alpha = active ? 1 : activeRoute ? 0.28 : 0.86
-    const arcWidth = active ? 2.4 : 1.5
+    const alpha = active ? 0.96 : activeRoute ? 0.24 : 0.82
+    const arcWidth = active ? 2.1 : 1.35
     if (tone === 'red') ctx.setLineDash([4, 4])
-    ctx.strokeStyle = light ? '#ffffffd8' : '#040d1acc'
-    ctx.globalAlpha = alpha * 0.72
+    ctx.strokeStyle = light ? 'rgba(255, 255, 255, 0.82)' : 'rgba(6, 11, 20, 0.80)'
+    ctx.globalAlpha = alpha * 0.78
     ctx.lineWidth = arcWidth + 2
     stroke(ctx, points)
     ctx.strokeStyle = color
@@ -581,7 +717,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
     const travel = ((timePhase * 0.16 + index * 0.173) % 1) * (points.length - 1)
     const packets = [travel]
     if (active && link.reverse?.latest != null) packets.push(points.length - 1 - travel)
-    ctx.globalAlpha = activeRoute && !active ? 0.3 : 1
+    ctx.globalAlpha = activeRoute && !active ? 0.26 : 0.96
     for (const position of packets) {
       const start = points[Math.floor(position)]
       const end = points[Math.ceil(position)]
@@ -590,15 +726,15 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
       const x = start.x + (end.x - start.x) * fraction
       const y = start.y + (end.y - start.y) * fraction
       ctx.fillStyle = contrast
-      disc(ctx, x, y, active ? 3.8 : 2.7)
+      disc(ctx, x, y, active ? 3.4 : 2.5)
       ctx.fillStyle = color
-      disc(ctx, x, y, active ? 2.6 : 1.8)
+      disc(ctx, x, y, active ? 2.2 : 1.6)
     }
   }
 
-  ctx.globalAlpha = 0.7
-  ctx.strokeStyle = light ? '#334155' : '#94a3b8'
-  ctx.lineWidth = 1
+  ctx.globalAlpha = 0.65
+  ctx.strokeStyle = light ? '#475569' : '#94a3b8'
+  ctx.lineWidth = 0.9
   ctx.beginPath()
   for (const { point, box } of waypointTags) {
     ctx.moveTo(point.x, point.y)
@@ -611,9 +747,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
 
   ctx.globalAlpha = 1
   for (const { point: { x, y } } of waypoints) {
-    ctx.fillStyle = light ? '#f1f5f9e6' : '#142536e6'
+    ctx.fillStyle = light ? '#ffffffeb' : '#0f1726ee'
     ctx.strokeStyle = passiveInk
-    ctx.lineWidth = 1.3
+    ctx.lineWidth = 1.25
     ctx.beginPath()
     ctx.moveTo(x, y - waypointRadius)
     ctx.lineTo(x + waypointRadius, y)
@@ -625,7 +761,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view
   }
   ctx.font = waypointFont
   for (const { text, box } of waypointTags) {
-    drawTag(ctx, box, light ? '#f0f5f8d9' : '#142536d9', light ? '#64748b38' : '#94a3b84d')
+    drawTag(ctx, box, light ? 'rgba(255, 255, 255, 0.92)' : 'rgba(12, 18, 29, 0.88)', light ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.24)', 5)
     ctx.fillStyle = passiveInk
     ctx.fillText(text, box.x + 5, box.y + box.height / 2)
   }
