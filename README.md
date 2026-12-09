@@ -1,6 +1,6 @@
 # Hello World · 液态玻璃地球
 
-![v2.1.1](https://img.shields.io/badge/version-v2.1.1-2459b5) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
+![v2.1.2](https://img.shields.io/badge/version-v2.1.2-10b981) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
 
 面向 monitor-probe/monitor Hub 的探针主题。在发光地球上查看节点互联，在同一页追踪实时资源、流量、节点价值和三网回程。演示与截图均使用虚构节点和模拟遥测。
 
@@ -40,7 +40,7 @@
 https://github.com/arimrs/monitor-theme-hello-world
 ```
 
-手动安装时，从 Releases 下载 `v2.1.1` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
+手动安装时，从 Releases 下载 `v2.1.2` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
 
 ```bash
 mkdir -p /opt/monitor/data/themes/hello-world
