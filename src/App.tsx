@@ -320,6 +320,8 @@ export function App() {
     [admin, raw.nodes, preview],
   )
   const monitor = { ...raw, nodes }
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
   const [calibrate, setCalibrate] = useState<string>()
   const calibrating = nodes.find((n) => String(n.id) === calibrate)
   const [compare, setCompare] = useState(false),
@@ -480,7 +482,7 @@ export function App() {
         .then((result) => {
           if (!cancelled && !result.failures?.length) {
             syncedSignature.current = result.configPatch?.meshSuspendedJson === undefined ? syncSignature :
-              meshSyncSignature(nodes, meshProbePort, readMeta(nodeMetaJson), result.configPatch.meshSuspendedJson)
+              meshSyncSignature(nodesRef.current, meshProbePort, readMeta(nodeMetaJson), result.configPatch.meshSuspendedJson)
             setSyncFailed(false)
           }
           if (result.configPatch) acceptSitePatch(result.configPatch)
@@ -520,6 +522,11 @@ export function App() {
   const groupSelection = filters.includes(group) ? group : null
   const groupName = titleFor(groupSelection)
   const grouped = useMemo(() => byGroup(nodes, groupSelection), [nodes, groupSelection])
+  const scopedLinks = useMemo(() => {
+    if (groupSelection === null) return links
+    const groupedIds = new Set(grouped.map((node) => String(node.id)))
+    return links.filter(({ source, target }) => groupedIds.has(String(source.id)) && groupedIds.has(String(target.id)))
+  }, [groupSelection, grouped, links])
   // An empty snapshot cannot distinguish an outage from deletion of the last node.
   // Keep the last observed counters visible until a nonempty snapshot reconciles membership.
   const scopedTrafficNodes = nodes.length
@@ -607,6 +614,34 @@ export function App() {
       window.removeEventListener('hashchange', pop)
     }
   }, [])
+  useEffect(() => {
+    if (route.page !== 'fleet') return
+    const sections = ['backhaul', 'fleet', 'overview'].flatMap((id) => {
+      const anchor = document.getElementById(id)
+      return anchor ? [{ id, section: anchor.closest('section') ?? anchor }] : []
+    })
+    const header = document.querySelector('.app-header')
+    let observer: IntersectionObserver | undefined
+    const observe = () => {
+      observer?.disconnect()
+      const line = Math.min(innerHeight - 1, Math.max((header?.clientHeight ?? 0) + 24, Math.round(innerHeight * 0.3)))
+      const update = () => {
+        const current = sections.find(({ section }) => section.getBoundingClientRect().top <= line)
+        setActive('#' + (current?.id ?? 'overview'))
+      }
+      observer = new IntersectionObserver(update, {
+        rootMargin: `${-line}px 0px ${line + 1 - innerHeight}px 0px`,
+      })
+      sections.forEach(({ section }) => observer?.observe(section))
+      update()
+    }
+    observe()
+    window.addEventListener('resize', observe)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', observe)
+    }
+  }, [route.page, config.showBackhaulSection])
   useEffect(() => {
     const node = route.id !== null ? monitor.nodes.find((node) => String(node.id) === route.id) : undefined
     const site = str(monitor.me.site_name)
@@ -745,7 +780,10 @@ export function App() {
         tone={tone}
         admin={admin}
         onChange={quickChange}
-        onStudio={() => setStudio(true)}
+        onStudio={() => {
+          setSyncFailed(false)
+          setStudio(true)
+        }}
         onNavigate={(hash) => navigate(null, hash)}
         page={route.page}
         active={active}
@@ -786,7 +824,7 @@ export function App() {
               <HeroTelemetryDeck
                 nodes={grouped}
                 traffic={summarizeFleetTraffic(displayLedger, scopedTrafficNodes, groupSelection)}
-                stats={meshStats(buildMeshPairs(links), nodes.length)}
+                stats={meshStats(buildMeshPairs(scopedLinks), grouped.length)}
                 finance={financeTotals(grouped, meta, rates, config.baseCurrency)}
                 base={config.baseCurrency}
                 canShowFinance={config.showFinanceBar && canShowFinance}
@@ -813,6 +851,7 @@ export function App() {
                   }
                   error={meshError || monitor.error}
                   syncState={syncState}
+                  onDismissSync={syncFailed && !syncing ? () => setSyncFailed(false) : undefined}
                   onChange={quickChange}
                   onNode={openNode}
                 />

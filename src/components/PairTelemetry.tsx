@@ -77,7 +77,7 @@ export function PairTelemetry({
           <div className="pair-direction" key={label}>
             <div>
               <span>{label}</span>
-              <b>{latencyText(probe?.latest)}</b>
+              <b>{probe ? latencyText(probe.latest) : '待测'}</b>
             </div>
             <Sparkline values={probe?.points.map((p) => p.latency) ?? []} label={label + ' 时延'} />
             <small>

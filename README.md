@@ -1,6 +1,6 @@
 # Hello World · 液态玻璃地球
 
-![v2.0.1](https://img.shields.io/badge/version-v2.0.1-2459b5) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
+![v2.1.0](https://img.shields.io/badge/version-v2.1.0-2459b5) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
 
 面向 monitor-probe/monitor Hub 的探针主题。在发光地球上查看节点互联，在同一页追踪实时资源、流量、节点价值和三网回程。演示与截图均使用虚构节点和模拟遥测。
 
@@ -9,7 +9,7 @@
 ## 2.0.0 核心体验
 
 - **液态玻璃与动态氛围背景**。磨砂面板透出多层极光，边缘保留细亮高光。五款预设各有深浅两套色彩，主题工坊可调节模糊、透明度与饱和度，也支持自定义图像或视频。
-- **发光单点，点击展开连线**。地球与平面地图在闲置时仅显示发光节点。悬停查看名称、城市和 ASN，点击节点或使用节点定位器展开时延着色链路。点选链路可看双向 RTT、丢包和可用的中转信息。点击空白、再次点击已选节点或按 `Esc` 即可收起。
+- **发光节点与双向遥测**。点击节点展开互联链路，再点另一节点或链路，在总览下方的通栏查看双向 RTT、丢包与中转信息。尚未采集的方向显示「待测」。再次点第二个节点返回对等节点列表。点击起点、空白、关闭按钮或按 `Esc` 即可收起。
 - **扎实易读的排版**。中英文标签、角标与注释保持清晰字号。总览数字和 RTT 使用加粗的等宽数字，方便逐项比较。
 
 ![深色液态地球，点击 Amsterdam 节点后展开互联与对等节点卡片](docs/preview-connected.png)

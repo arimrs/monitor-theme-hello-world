@@ -32,6 +32,7 @@ type Props = {
   ready: boolean
   error: string
   syncState?: string
+  onDismissSync?: () => void
   onChange: (patch: Partial<Config>) => void
   onNode: (id: Id) => void
 }
@@ -62,6 +63,7 @@ export function GlobeCanvas({
   ready,
   error,
   syncState,
+  onDismissSync,
   onChange,
   onNode,
 }: Props) {
@@ -85,6 +87,7 @@ export function GlobeCanvas({
     time: number
     moved: boolean
     passive: boolean
+    downHit?: Hit
   } | null>(null)
   const flyTo = useCallback((next: Partial<typeof initialView>) => {
     velocity.current = { lon: 0, lat: 0 }
@@ -131,9 +134,10 @@ export function GlobeCanvas({
   const pairs = useMemo(() => new Map(links.map((link) => [link.key, link])), [links])
   const selected = nodes.find((node) => String(node.id) === focusId)
   const focus = selected ? focusId : undefined
-  const peer = nodes.find((node) => String(node.id) === peerId)
-  const forward = pairs.get(JSON.stringify([focus, peerId]))
-  const reverse = pairs.get(JSON.stringify([peerId, focus]))
+  const peer = focus ? nodes.find((node) => String(node.id) === peerId) : undefined
+  const activePeer = peer && String(peer.id)
+  const forward = pairs.get(JSON.stringify([focus, activePeer]))
+  const reverse = pairs.get(JSON.stringify([activePeer, focus]))
   const activePair = (forward ?? reverse)?.key
   const undirected = useMemo(() => buildMeshPairs(links), [links])
 
@@ -160,12 +164,12 @@ export function GlobeCanvas({
   )
   const arcData = useMemo(() => {
     if (!focus) return []
-    if (peerId) return forward ? [forward] : reverse ? [reverse] : []
+    if (activePeer) return forward ? [forward] : reverse ? [reverse] : []
     if (!config.showMeshArcs) return []
     return undirected.flatMap(({ link, reverse }) =>
       String(link.source.id) === focus ? [link] : String(link.target.id) === focus ? [reverse ?? link] : [],
     )
-  }, [config.showMeshArcs, focus, forward, reverse, peerId, undirected])
+  }, [config.showMeshArcs, focus, forward, reverse, activePeer, undirected])
   const [texture, setTexture] = useState<ImageData>()
   useEffect(() => {
     let mounted = true
@@ -187,6 +191,7 @@ export function GlobeCanvas({
     focus?: string
     hover?: string
     pair?: string
+    peer?: string
   }>({
     matrix,
     data: { beacons, links: arcData, routes, texture },
@@ -203,6 +208,7 @@ export function GlobeCanvas({
     focus,
     hover: hoverState.route,
     pair: activePair,
+    peer: activePeer,
   }
 
   useEffect(() => {
@@ -249,7 +255,7 @@ export function GlobeCanvas({
       const dt = dtMs / 1000
       last = time
 
-      const { data, prefs, tone, accent, focus, hover, pair } = current
+      const { data, prefs, tone, accent, focus, hover, pair, peer } = current
       const mode = prefs.globeMode
       const autoRotate = shouldAutoRotate(mode, prefs.globeAutoRotate, focus)
       const clampLat = (lat: number, zoom: number) => clampGlobeLatitude(lat, { width, height, zoom, mode })
@@ -328,6 +334,7 @@ export function GlobeCanvas({
           focus,
           hover,
           pair,
+          peer,
           motion: !quiet.matches,
           showAsn: prefs.showAsnLabels,
           interactive: cameraAnimating,
@@ -384,7 +391,7 @@ export function GlobeCanvas({
   }, [clearHover, flyTo, updateHover])
   useEffect(() => {
     resumeCanvas.current()
-  }, [matrix, arcData, beacons, routes, texture, config, focus, hoverState.route, tone, accent, viewMode, activePair])
+  }, [matrix, arcData, beacons, routes, texture, config, focus, hoverState.route, tone, accent, viewMode, activePair, activePeer])
 
   useLayoutEffect(() => {
     const tip = tooltip.current
@@ -468,12 +475,13 @@ export function GlobeCanvas({
     setPeerId(String(link.source.id) === nodeId ? String(link.target.id) : String(link.source.id))
     clearHover()
   }
-  const startDrag = (pointer: number, { x, y }: Point, moved = false, passive = false) => {
+  const startDrag = (pointer: number, { x, y }: Point, moved = false, passive = false, downHit?: Hit) => {
     interaction.current = {
       pointer, x, y, startX: x, startY: y,
       time: performance.now(),
       moved,
       passive,
+      downHit,
     }
   }
   const begin = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -484,12 +492,13 @@ export function GlobeCanvas({
     velocity.current = { lon: 0, lat: 0 }
     const point = pointOf(event)
     active.set(event.pointerId, point)
-    const passive = !lookup(event) && overEndpoint(event)
+    const downHit = lookup(event)
+    const passive = !downHit && overEndpoint(event)
     if (active.size === 2) {
       interaction.current = null
       pinch.current = { distance: pointerDistance(active), zoom: position.current.zoom }
     } else {
-      startDrag(event.pointerId, point, false, passive)
+      startDrag(event.pointerId, point, false, passive, downHit)
     }
     event.currentTarget.style.cursor = 'grabbing'
     clearHover(passive)
@@ -554,7 +563,7 @@ export function GlobeCanvas({
     }
     if (event.type !== 'pointerup' || drag.moved) return
     velocity.current = { lon: 0, lat: 0 }
-    const hit = lookup(event)
+    const hit = lookup(event) ?? drag.downHit
     if (drag.passive || (!hit && overEndpoint(event))) return
     if (hit?.beacon) {
       const id = String(hit.beacon.node.id)
@@ -562,13 +571,9 @@ export function GlobeCanvas({
         selectNode(id, false)
       } else if (id === focus) {
         clearSelection()
-      } else if (id === peerId) {
-        setPeerId(undefined)
-        clearHover()
       } else {
-        const pairLink = pairs.get(JSON.stringify([focus, id])) ?? pairs.get(JSON.stringify([id, focus]))
-        if (pairLink) selectPair(pairLink, focus)
-        else selectNode(id, false)
+        setPeerId(id === activePeer ? undefined : id)
+        clearHover()
       }
     } else if (hit?.arc) selectPair(hit.arc, focus)
     else clearSelection()
@@ -595,212 +600,218 @@ export function GlobeCanvas({
   const empty = !links.length && (ready || !!error)
   const status = connection === 'live' ? '实时' : connection === 'polling' ? '轮询' : '连接中'
   return (
-    <div className="globe-stage">
-      <div className="glass globe" ref={viewport} data-view={matrix ? 'matrix' : 'topology'}>
-        <canvas
-          ref={canvas}
-          aria-label="全球网络拓扑，方向键旋转，加减键缩放"
-          tabIndex={matrix ? -1 : 0}
-          aria-hidden={matrix}
-          onKeyDown={onKey}
-          onPointerDown={begin}
-          onPointerMove={move}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onLostPointerCapture={end}
-          onPointerLeave={() => clearHover()}
-          onDoubleClick={(event) => { if (!lookup(event) && !overEndpoint(event)) reset() }}
-          style={{ cursor: hover ? 'pointer' : 'grab' }}
-        />
-        <div className="stage-top" ref={stageTop}>
-          <div className="hud stage-switch" aria-label="拓扑视图">
-            <button aria-pressed={!matrix} onClick={() => setViewMode('points')}>光点拓扑</button>
-            {config.showMeshMatrix && (
-              <button aria-pressed={matrix} onClick={() => {
-                clearSelection()
-                setViewMode('matrix')
-              }}>互联矩阵</button>
-            )}
-          </div>
-          <div className="stage-tools">
-            {!matrix && (
-              <>
-                <Modes compact value={config.globeMode} onChange={(globeMode) => changeMode({ globeMode })} />
-                <div className="hud globe-controls" aria-label="地球控制">
-                  <button className="icon-button" title="放大" aria-label="放大地球" onClick={() => zoom(1.16)}>
-                    <Plus size={16} />
-                  </button>
-                  <button className="icon-button" title="缩小" aria-label="缩小地球" onClick={() => zoom(0.86)}>
-                    <Minus size={16} />
-                  </button>
-                  <button className="icon-button" title="重置视角" aria-label="重置视角" onClick={reset}>
-                    <Crosshair size={16} />
-                  </button>
-                  <button
-                    className="icon-button"
-                    title={config.globeAutoRotate && focus ? '自动旋转（选中节点时已暂停）' : '自动旋转'}
-                    aria-label="自动旋转"
-                    disabled={flat}
-                    aria-pressed={config.globeAutoRotate && !focus}
-                    onClick={() => {
-                      clearSelection()
-                      onChange({ globeAutoRotate: Boolean(focus) || !config.globeAutoRotate })
-                    }}
-                  >
-                    <RotateCcw size={15} />
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-        {matrix ? (
-          <PeeringMatrix
-            nodes={nodes}
-            codes={new Map(beacons.map((b) => [String(b.node.id), b.pop]))}
-            meta={meta}
-            pairs={pairs}
-            showAsn={config.showAsnLabels}
-            onSelect={selectPair}
+    <>
+      <div className="globe-stage">
+        <div className="glass globe" ref={viewport} data-view={matrix ? 'matrix' : 'topology'}>
+          <canvas
+            ref={canvas}
+            aria-label="全球网络拓扑，方向键旋转，加减键缩放"
+            tabIndex={matrix ? -1 : 0}
+            aria-hidden={matrix}
+            onKeyDown={onKey}
+            onPointerDown={begin}
+            onPointerMove={move}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onLostPointerCapture={end}
+            onPointerLeave={() => clearHover()}
+            onDoubleClick={(event) => { if (!lookup(event) && !overEndpoint(event)) reset() }}
+            style={{ cursor: hover ? 'pointer' : 'grab' }}
           />
-        ) : hover?.beacon && (
-          <div ref={tooltip} className="hud globe-tooltip">
-            <strong className="geo-label">{flag(hover.beacon.node.country)} {hover.beacon.node.name}</strong>
-            <small className="geo-label">{formatGeoLocation(hover.beacon.geo.city, hover.beacon.node.country)}</small>
-            {config.showAsnLabels && <small className="tooltip-asn">{hover.beacon.asn || 'ASN 未知'}</small>}
-            <small>{
-              !focus
-                ? '点击展开连线'
-                : String(hover.beacon.node.id) === focus
-                  ? '点击收起连线'
-                  : String(hover.beacon.node.id) === peerId
-                    ? '点击返回单点扇出'
-                    : (pairs.has(JSON.stringify([focus, String(hover.beacon.node.id)])) ||
-                        pairs.has(JSON.stringify([String(hover.beacon.node.id), focus])))
-                      ? '点击查看两点直连'
-                      : '点击切换节点'
-            }</small>
-          </div>
-        )}
-        <div className="stage-bottom" ref={stageBottom}>
-          {(empty || error || !ready || syncState) && (
-            <div className="hud mesh-notice">
-              <span role="status">
-                {syncState ||
-                  error ||
-                  (!ready
-                    ? '正在读取互测数据…'
-                    : '暂未配置节点间直连探针（管理员登录后自动部署并识别 ASN）')}
-              </span>
-            </div>
-          )}
-          {!matrix && (
-            <div className="stage-foot">
-              <div className={selected ? 'hud map-legend pin-banner' : 'hud map-legend'}>
-                {selected ? (
-                  <>
-                    <span role="status" title={peer ? `${selected.name} ⇄ ${peer.name}` : selected.name}>
-                      {peer
-                        ? `两点直连 · ${selected.name} ⇄ ${peer.name}`
-                        : `已选中 · ${selected.name} · 再点另一节点看两点直连`}
-                    </span>
-                    <button className="icon-button" aria-label="清除节点选择" onClick={clearSelection}><X size={14} /></button>
-                  </>
-                ) : (
-                  <span><i className="legend-node" aria-hidden="true" />发光节点 · 点击展开连线</span>
-                )}
-              </div>
-              {!!nodes.length && (
-                <label className="node-picker hud">
-                  <span className="stage-live" title={siteName}>
-                    {status}
-                  </span>
-                  <LocateFixed size={13} />
-                  <select
-                    aria-label="定位节点"
-                    value={selected ? focus : ''}
-                    onChange={(event) => selectNode(event.target.value)}
-                  >
-                    <option value="">定位节点</option>
-                    {nodes.map((node) => (
-                      <option key={node.id} value={String(node.id)}>
-                        {node.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+          <div className="stage-top" ref={stageTop}>
+            <div className="hud stage-switch" aria-label="拓扑视图">
+              <button aria-pressed={!matrix} onClick={() => setViewMode('points')}>光点拓扑</button>
+              {config.showMeshMatrix && (
+                <button aria-pressed={matrix} onClick={() => {
+                  clearSelection()
+                  setViewMode('matrix')
+                }}>互联矩阵</button>
               )}
             </div>
+            <div className="stage-tools">
+              {!matrix && (
+                <>
+                  <Modes compact value={config.globeMode} onChange={(globeMode) => changeMode({ globeMode })} />
+                  <div className="hud globe-controls" aria-label="地球控制">
+                    <button className="icon-button" title="放大" aria-label="放大地球" onClick={() => zoom(1.16)}>
+                      <Plus size={16} />
+                    </button>
+                    <button className="icon-button" title="缩小" aria-label="缩小地球" onClick={() => zoom(0.86)}>
+                      <Minus size={16} />
+                    </button>
+                    <button className="icon-button" title="重置视角" aria-label="重置视角" onClick={reset}>
+                      <Crosshair size={16} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      title={config.globeAutoRotate && focus ? '自动旋转（选中节点时已暂停）' : '自动旋转'}
+                      aria-label="自动旋转"
+                      disabled={flat}
+                      aria-pressed={config.globeAutoRotate && !focus}
+                      onClick={() => {
+                        clearSelection()
+                        onChange({ globeAutoRotate: Boolean(focus) || !config.globeAutoRotate })
+                      }}
+                    >
+                      <RotateCcw size={15} />
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          {matrix ? (
+            <PeeringMatrix
+              nodes={nodes}
+              codes={new Map(beacons.map((b) => [String(b.node.id), b.pop]))}
+              meta={meta}
+              pairs={pairs}
+              showAsn={config.showAsnLabels}
+              onSelect={selectPair}
+            />
+          ) : hover?.beacon && (
+            <div ref={tooltip} className="hud globe-tooltip">
+              <strong className="geo-label">{flag(hover.beacon.node.country)} {hover.beacon.node.name}</strong>
+              <small className="geo-label">{formatGeoLocation(hover.beacon.geo.city, hover.beacon.node.country)}</small>
+              {config.showAsnLabels && <small className="tooltip-asn">{hover.beacon.asn || 'ASN 未知'}</small>}
+              <small>{
+                !focus
+                  ? '点击展开连线'
+                  : String(hover.beacon.node.id) === focus
+                    ? '点击收起连线'
+                    : String(hover.beacon.node.id) === activePeer
+                      ? '点击返回单点扇出'
+                      : '点击查看两点直连'
+              }</small>
+            </div>
           )}
+          <div className="stage-bottom" ref={stageBottom}>
+            {(empty || error || !ready || syncState) && (
+              <div className="hud mesh-notice">
+                <span role="status">
+                  {syncState ||
+                    error ||
+                    (!ready
+                      ? '正在读取互测数据…'
+                      : '暂未配置节点间直连探针（管理员登录后自动部署并识别 ASN）')}
+                </span>
+                {onDismissSync && (
+                  <button className="icon-button" aria-label="关闭同步提示" onClick={onDismissSync}><X size={14} /></button>
+                )}
+              </div>
+            )}
+            {!matrix && (
+              <div className="stage-foot">
+                <div className={selected ? 'hud map-legend pin-banner' : 'hud map-legend'}>
+                  {selected ? (
+                    <>
+                      <span role="status" title={peer ? `${selected.name} ⇄ ${peer.name}` : selected.name}>
+                        {peer
+                          ? `两点直连 · ${selected.name} ⇄ ${peer.name}`
+                          : `已选中 · ${selected.name} · 再点另一节点看两点直连`}
+                      </span>
+                      <button className="icon-button" aria-label="清除节点选择" onClick={clearSelection}><X size={14} /></button>
+                    </>
+                  ) : (
+                    <span><i className="legend-node" aria-hidden="true" />发光节点 · 点击展开连线</span>
+                  )}
+                </div>
+                {!!nodes.length && (
+                  <label className="node-picker hud">
+                    <span className="stage-live" title={siteName}>
+                      {status}
+                    </span>
+                    <LocateFixed size={13} />
+                    <select
+                      aria-label="定位节点"
+                      value={selected ? focus : ''}
+                      onChange={(event) => selectNode(event.target.value)}
+                    >
+                      <option value="">定位节点</option>
+                      {nodes.map((node) => (
+                        <option key={node.id} value={String(node.id)}>
+                          {node.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-      {selected && (peer ? (
-        <PairTelemetry
-          a={selected}
-          b={peer}
-          meta={meta}
-          city={(id) => beacons.find((b) => String(b.node.id) === String(id))?.geo.city}
-          forward={forward}
-          reverse={reverse}
-          trace={(forward && routes.get(forward.key)) ?? (reverse && routes.get(reverse.key))}
-          is2D={flat}
-          onAnchor={() => selectNode(String(peer.id))}
-          onNode={onNode}
-          clear={clearSelection}
-        />
-      ) : (
-        <aside className="hud peering-card" aria-label="节点直连">
-          <header>
-            <strong title={selected.name + ' · 对等节点'}>{selected.name} · 对等节点</strong>
-            <button className="icon-button" aria-label="解除固定 (Esc)" onClick={clearSelection}>
-              <X size={14} />
-            </button>
-          </header>
-          {config.showAsnLabels && <small>{asnFor(selected, meta[String(selected.id)]).asn || 'ASN 未知'}</small>}
-          <div className="peer-list">
-            {nodes
-              .filter((node) => node.id !== selected.id)
-              .map((peer) => {
-                const outgoing = pairs.get(JSON.stringify([String(selected.id), String(peer.id)]))
-                const incoming = pairs.get(JSON.stringify([String(peer.id), String(selected.id)]))
-                const link = outgoing ?? incoming
-                const asn = asnFor(peer, meta[String(peer.id)]).asn
-                return link ? (
-                  <button
-                    key={link.key}
-                    aria-pressed={activePair === link.key}
-                    onClick={() => selectPair(link, String(selected.id))}
-                  >
-                    <span className="peer-identity">
-                      <span className="peer-name" title={peer.name}>
-                        {link === outgoing ? '→' : '←'} {peer.name}
-                      </span>
-                      {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
-                    </span>
-                    <span className={`reading tone-${latencyColor(link.probe.latest, link.probe.loss)}`}>
-                      {latencyText(link.probe.latest)}
-                      <small>{lossText(link.probe.loss)}</small>
-                    </span>
-                  </button>
-                ) : (
-                  <button key={peer.id} onClick={() => {
-                    setPeerId(String(peer.id))
-                    clearHover()
-                  }}>
-                    <span className="peer-identity">
-                      <span className="peer-name" title={peer.name}>→ {peer.name}</span>
-                      {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
-                    </span>
-                    <small className="reading">待测</small>
-                  </button>
-                )
-              })}
-          </div>
-          <button className="detail-link" onClick={() => onNode(selected.id)}>
-            节点详情 <ArrowUpRight size={12} />
-          </button>
-        </aside>
-      ))}
-    </div>
+      {selected && (
+        <div className="globe-inspector">
+          {peer ? (
+            <PairTelemetry
+              a={selected}
+              b={peer}
+              meta={meta}
+              city={(id) => beacons.find((b) => String(b.node.id) === String(id))?.geo.city}
+              forward={forward}
+              reverse={reverse}
+              trace={(forward && routes.get(forward.key)) ?? (reverse && routes.get(reverse.key))}
+              is2D={flat}
+              onAnchor={() => selectNode(String(peer.id))}
+              onNode={onNode}
+              clear={clearSelection}
+            />
+          ) : (
+            <aside className="hud peering-card" aria-label="节点直连">
+              <header>
+                <strong title={selected.name + ' · 对等节点'}>{selected.name} · 对等节点</strong>
+                <button className="icon-button" aria-label="解除固定 (Esc)" onClick={clearSelection}>
+                  <X size={14} />
+                </button>
+              </header>
+              {config.showAsnLabels && <small>{asnFor(selected, meta[String(selected.id)]).asn || 'ASN 未知'}</small>}
+              <div className="peer-list">
+                {nodes
+                  .filter((node) => node.id !== selected.id)
+                  .map((peer) => {
+                    const outgoing = pairs.get(JSON.stringify([String(selected.id), String(peer.id)]))
+                    const incoming = pairs.get(JSON.stringify([String(peer.id), String(selected.id)]))
+                    const link = outgoing ?? incoming
+                    const asn = asnFor(peer, meta[String(peer.id)]).asn
+                    return link ? (
+                      <button
+                        key={link.key}
+                        aria-pressed={activePair === link.key}
+                        onClick={() => selectPair(link, String(selected.id))}
+                      >
+                        <span className="peer-identity">
+                          <span className="peer-name" title={peer.name}>
+                            {link === outgoing ? '→' : '←'} {peer.name}
+                          </span>
+                          {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
+                        </span>
+                        <span className={`reading tone-${latencyColor(link.probe.latest, link.probe.loss)}`}>
+                          {latencyText(link.probe.latest)}
+                          <small>{lossText(link.probe.loss)}</small>
+                        </span>
+                      </button>
+                    ) : (
+                      <button key={peer.id} onClick={() => {
+                        setPeerId(String(peer.id))
+                        clearHover()
+                      }}>
+                        <span className="peer-identity">
+                          <span className="peer-name" title={peer.name}>→ {peer.name}</span>
+                          {config.showAsnLabels && <small>{asn || 'ASN 未知'}</small>}
+                        </span>
+                        <small className="reading">待测</small>
+                      </button>
+                    )
+                  })}
+              </div>
+              <button className="detail-link" onClick={() => onNode(selected.id)}>
+                节点详情 <ArrowUpRight size={12} />
+              </button>
+            </aside>
+          )}
+        </div>
+      )}
+    </>
   )
 }

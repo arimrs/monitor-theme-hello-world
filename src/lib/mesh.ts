@@ -286,35 +286,50 @@ export function useMeshData(nodes: Node[], refresh: number, refreshKey: number, 
     if (!visible) return
     if (lastRefresh.current !== refreshKey) {
       lastRefresh.current = refreshKey
-      cache.current.clear()
+      for (const entry of cache.current.values()) entry.when = 0
     }
     let timeout: ReturnType<typeof setTimeout>
+    let flush: ReturnType<typeof setTimeout> | undefined
     const controller = new AbortController()
     const signal = controller.signal
     const ttl = Math.max(30, refresh) * 1000
+    const retryAfter = new Map<string, number>()
+    const due = (id: string) => Math.max((cache.current.get(id)?.when ?? 0) + ttl, retryAfter.get(id) ?? 0)
     const tick = async () => {
       const now = Date.now()
-      const stale = ids.filter((id) => now - (cache.current.get(id)?.when ?? 0) >= ttl)
-      const failures: string[] = []
+      const stale = ids.filter((id) => due(id) <= now)
+      let error = ''
+      const publish = () => {
+        flush ??= setTimeout(() => {
+          flush = undefined
+          if (signal.aborted || document.hidden) return
+          setData({
+            probes: new Map([...cache.current].map(([id, entry]) => [id, entry.probes])),
+            error,
+          })
+        }, 150)
+      }
       await Promise.all(
         stale.map((id) =>
           withMeshSlot(() => fetchHistory(id, 1, 60, 'ping', signal), signal)
             .then((history) => {
-              if (!signal.aborted && !document.hidden)
-                cache.current.set(id, { when: Date.now(), probes: probeSummaries(history) })
+              if (signal.aborted || document.hidden) return
+              cache.current.set(id, { when: Date.now(), probes: probeSummaries(history) })
+              retryAfter.delete(id)
+              publish()
             })
             .catch((cause: unknown) => {
-              if (!signal.aborted) failures.push((cause as Error)?.message || '无法刷新探针')
+              if (signal.aborted || document.hidden) return
+              retryAfter.set(id, Date.now() + ttl)
+              error ||= (cause as Error)?.message || '无法刷新探针'
+              publish()
             }),
         ),
       )
       if (signal.aborted || document.hidden) return
-      setData({
-        probes: new Map([...cache.current].map(([id, entry]) => [id, entry.probes])),
-        error: failures[0] ?? '',
-      })
+      if (!stale.length) publish()
       if (ids.length) {
-        const next = Math.min(...ids.map((id) => (cache.current.get(id)?.when ?? Date.now()) + ttl - Date.now()))
+        const next = Math.min(...ids.map(due)) - Date.now()
         timeout = setTimeout(tick, Math.max(250, next))
       }
     }
@@ -322,6 +337,7 @@ export function useMeshData(nodes: Node[], refresh: number, refreshKey: number, 
     return () => {
       controller.abort()
       clearTimeout(timeout)
+      clearTimeout(flush)
     }
   }, [idsKey, refresh, refreshKey, visible])
   return useMemo(() => {

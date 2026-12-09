@@ -2,7 +2,7 @@
   "name": "Hello World · 液态玻璃地球",
   "short": "hello-world",
   "description": "真实液态毛玻璃、动态氛围背景与扎实易读的排版。点击地球上的发光节点展开互联链路，支持全自动 VPS 互测、主题切换托管、节点价值核算与三网回程监控。",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "author": "arimrs",
   "url": "https://github.com/arimrs/monitor-theme-hello-world",
   "config": [
@@ -157,7 +157,7 @@
     {
       "key": "rasterOverlayIntensity",
       "type": "number",
-      "default": 10,
+      "default": 0,
       "label": "全局光栅",
       "help": "控制细微中性网格的显示强度。",
       "min": 0,

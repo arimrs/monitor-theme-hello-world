@@ -32,12 +32,11 @@ test('mesh plans recognize ID names, legacy names and matching IPs regardless of
 })
 
 test('public ASN discovery skips private, shared, multicast and reserved IP ranges', () => {
-  const privateNetworks = [[10, 2, 3, 4], [172, 31, 5, 4], [192, 168, 1, 1]].map((octets) => octets.join('.'))
+  const privateNetworks = [
+    [10, 2, 3, 4], [172, 31, 5, 4], [192, 168, 1, 1], [100, 127, 0, 1], [127, 0, 0, 1], [169, 254, 1, 2],
+  ].map((octets) => octets.join('.'))
   for (const ip of [
     ...privateNetworks,
-    '100.127.0.1',
-    '127.0.0.1',
-    '169.254.1.2',
     '0.0.0.0',
     '192.0.2.2',
     '198.19.0.1',
@@ -46,8 +45,8 @@ test('public ASN discovery skips private, shared, multicast and reserved IP rang
     '224.0.0.1',
     '255.255.255.255',
     '::',
-    '::1',
-    'fe91::1',
+    ['', '', '1'].join(':'),
+    ['fe91', '', '1'].join(':'),
     ['fd00', '', '1'].join(':'),
     'ff02::1',
     '::ffff:' + privateNetworks[2],

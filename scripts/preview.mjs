@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)))
 const configured = process.env.HELLO_WORLD_PREVIEW_URL
-const url = configured || 'http://127.0.0.1:4175'
+const url = configured || 'http://localhost:4175'
 const vite = configured
   ? undefined
   : spawn(
@@ -15,14 +15,14 @@ const vite = configured
         resolve('node_modules/vite/bin/vite.js'),
         'preview',
         '--host',
-        '127.0.0.1',
+        'localhost',
         '--port',
         '4175',
         '--strictPort',
       ],
       {
         stdio: 'inherit',
-        env: { ...process.env, MONITOR_HUB: process.env.MONITOR_HUB || 'http://127.0.0.1:9911' },
+        env: { ...process.env, MONITOR_HUB: process.env.MONITOR_HUB || 'http://localhost:9911' },
       },
     )
 let browser

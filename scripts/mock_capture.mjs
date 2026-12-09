@@ -46,6 +46,7 @@ const nodes = locations.map(([name, country], index) => ({
 const meta = Object.fromEntries(locations.map(([, , city, lat, lng], index) =>
   [nodes[index].id, { city, lat, lng, asn: 'AS' + (64512 + index), asnOrg: 'Fictional Transit' }],
 ))
+const adminNodes = nodes.map((node) => ({ ...node, ipv4: `192.0.2.${node.id}` }))
 const routeHops = [
   ['San Jose', 37.34, -121.89, 0],
   ['Seattle', 47.61, -122.33, 21],
@@ -58,10 +59,11 @@ let site = {
   routeHopsJson: JSON.stringify({ '10-15': routeHops }),
 }
 let selectedTheme = 'hello-world'
-const meshTasks = nodes.map(({ id }) => ({
-  id, name: '[MESH] dst:' + id, target: 'relay.example:443', interval: 60, auto_join: false,
+const meshTasks = adminNodes.map(({ id, ipv4 }) => ({
+  id, name: '[MESH] dst:' + id, target: ipv4 + ':443', interval: 60, auto_join: false,
   nodes: nodes.filter((node) => node.id !== id).map((node) => node.id),
 }))
+let nextTaskId = 1000
 const routeRtt = [
   [0, 237, 149, 194, 208, 154, 91, 94, 12], [236, 0, 111, 66, 52, 108, 189, 196, 228],
   [150, 113, 0, 174, 155, 8, 72, 230, 161], [193, 65, 172, 0, 28, 180, 218, 222, 187],
@@ -84,8 +86,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end()
   }
 })
-await new Promise((done, fail) => server.listen(0, '127.0.0.1', done).once('error', fail))
-const origin = 'http://127.0.0.1:' + server.address().port
+await new Promise((done, fail) => server.listen(0, 'localhost', done).once('error', fail))
+const origin = 'http://localhost:' + server.address().port
 const subpath = '/monitor-theme-hello-world/'
 const demoServer = createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname
@@ -99,8 +101,8 @@ const demoServer = createServer(async (req, res) => {
     res.writeHead(404, { 'Content-Type': types['.html'] }).end(await readFile('dist-demo/404.html'))
   }
 })
-await new Promise((done, fail) => demoServer.listen(0, '127.0.0.1', done).once('error', fail))
-const demoOrigin = 'http://127.0.0.1:' + demoServer.address().port
+await new Promise((done, fail) => demoServer.listen(0, 'localhost', done).once('error', fail))
+const demoOrigin = 'http://localhost:' + demoServer.address().port
 const desktop = { width: 1280, height: 800 }
 const mobile = { width: 390, height: 844 }
 const errors = []
@@ -146,7 +148,7 @@ async function fixture({ admin = false, touch = false } = {}) {
     const path = url.pathname
     if (!path.startsWith('/api/')) return route.continue()
     if (path === '/api/me') return route.fulfill({ json: { authed: admin, site_name: 'Hello World Demo', public_page: true, history_days: 7 } })
-    if (path === '/api/nodes') return route.fulfill({ json: { admin, nodes } })
+    if (path === '/api/nodes') return route.fulfill({ json: { admin, nodes: admin ? adminNodes : nodes } })
     if (path === '/api/themes') {
       assert.equal(admin, true)
       return route.fulfill({ json: { themes: [
@@ -162,13 +164,26 @@ async function fixture({ admin = false, touch = false } = {}) {
     if (path === '/api/ping-tasks') {
       assert.equal(admin, true)
       if (request.method() === 'POST') {
-        const { id, nodes, auto_join, base } = request.postDataJSON()
+        const { id, base, ...fields } = request.postDataJSON()
+        if (id === undefined) {
+          const task = { ...fields, id: nextTaskId++ }
+          meshTasks.push(task)
+          return route.fulfill({ json: { id: task.id } })
+        }
         const task = meshTasks.find((task) => task.id === id)
         assert.deepEqual(base, task.nodes)
-        Object.assign(task, { nodes, auto_join })
+        Object.assign(task, fields)
         return route.fulfill({ json: { id } })
       }
       return route.fulfill({ json: { tasks: meshTasks } })
+    }
+    const deleting = /^\/api\/ping-tasks\/(\d+)$/.exec(path)
+    if (deleting && request.method() === 'DELETE') {
+      assert.equal(admin, true)
+      const index = meshTasks.findIndex(({ id }) => id === Number(deleting[1]))
+      if (index < 0) return route.fulfill({ status: 404 })
+      meshTasks.splice(index, 1)
+      return route.fulfill({ status: 204 })
     }
     const assignment = /^\/api\/nodes\/(\d+)\/ping-tasks$/.exec(path)
     if (assignment && request.method() === 'PUT') {
@@ -328,25 +343,31 @@ async function demoPage(reducedMotion, deviceScaleFactor = 1) {
 
 const camera = (page) => page.evaluate(() => ({ ...window.globeRefs().camera }))
 async function checkDock(page, { mobile = false, pair = true } = {}) {
-  const selectors = ['.globe', pair ? '.pair-telemetry' : '.peering-card', '.stage-top', '.stage-foot']
-  const layout = await page.locator('.globe-stage').evaluate((stage, selectors) => {
-    const [globe, card, top, foot] = selectors.map((selector) => stage.querySelector(selector))
+  const selectors = ['.globe', pair ? '.pair-telemetry' : '.peering-card', '.stage-top', '.stage-foot', '.telemetry-deck']
+  const layout = await page.locator('.hero-split').evaluate((hero, selectors) => {
+    const [globe, card, top, foot, deck] = selectors.map((selector) => hero.querySelector(selector))
     const mapBox = globe.getBoundingClientRect(), cardBox = card.getBoundingClientRect()
+    const deckBox = deck.getBoundingClientRect(), heroBox = hero.getBoundingClientRect()
     const canvas = globe.querySelector('canvas')
     const hit = (x, y) => document.elementFromPoint(mapBox.left + x * mapBox.width, mapBox.top + y * mapBox.height)
     return {
-      sibling: card.parentElement === stage && globe.nextElementSibling === card,
-      gap: cardBox.top - mapBox.bottom,
-      widthDelta: Math.abs(cardBox.width - mapBox.width),
+      docked: card.closest('.globe-inspector') === globe.closest('.globe-stage').nextElementSibling,
+      gap: cardBox.top - Math.max(mapBox.bottom, deckBox.bottom),
+      widthDelta: Math.abs(cardBox.width - heroBox.width),
+      heightDelta: Math.abs(mapBox.height - deckBox.height),
       cardHeight: cardBox.height,
+      cardFits: card.scrollWidth <= card.clientWidth,
       stageTop: top.getBoundingClientRect().height,
       footFits: foot.scrollWidth <= foot.clientWidth,
       canvasExposed: [0.08, 0.5, 0.92].every((x) => [0.28, 0.5, 0.78].every((y) => hit(x, y) === canvas)),
     }
   }, selectors)
-  assert.ok(layout.sibling && layout.gap >= 0 && layout.widthDelta < 1 && layout.footFits && layout.canvasExposed, JSON.stringify(layout))
+  assert.ok(layout.docked && layout.gap >= 0 && layout.widthDelta < 1 && layout.cardFits && layout.footFits && layout.canvasExposed, JSON.stringify(layout))
   if (mobile) assert.ok(layout.stageTop <= 64, `Mobile controls stack to ${layout.stageTop}px`)
-  else if (pair) assert.ok(layout.cardHeight <= 205, `Desktop pair inspector is ${layout.cardHeight}px tall`)
+  else {
+    assert.ok(layout.heightDelta < 1, `Desktop hero panels differ by ${layout.heightDelta}px`)
+    if (pair) assert.ok(layout.cardHeight <= 205, `Desktop pair inspector is ${layout.cardHeight}px tall`)
+  }
 }
 
 function checkZoomedLabels({ labels, dots, texts, endpoints }, mode) {
@@ -382,8 +403,8 @@ async function checkTopology(page, focus) {
   assert.equal(endpoints.length, 0)
   if (focus) {
     assert.ok(arcs.every(({ link }) => link.source.id === focus || link.target.id === focus))
-    assert.ok(captions.length <= 4 && captions.every((text) => /^\d+(?:\.\d+)? ms$/.test(text)),
-      `Expected up to four compact RTT pills: ${captions}`)
+    assert.ok(captions.length <= 3 && captions.every((text) => /^\d+(?:\.\d+)? ms$/.test(text)),
+      `Expected up to three compact RTT pills: ${captions}`)
   } else if (captions) {
     assert.deepEqual(captions, [])
   }
@@ -402,6 +423,13 @@ async function captureConnected(page) {
   await capture(page, 'docs/preview-light.png')
 
   await page.getByRole('button', { name: '深色', exact: true }).click()
+  await canvasClick(page, 'beacon', false, 14)
+  await page.getByLabel('点对点遥测').getByText(/Lumen Relay/).waitFor()
+  await checkDock(page)
+  await page.mouse.move(0, 0)
+  await capture(page, join(qa, 'desktop-selected-pair.png'))
+  await canvasClick(page, 'beacon', false, 14)
+  await inspector.waitFor()
   await canvasClick(page, 'beacon', false, 8)
   await inspector.waitFor({ state: 'hidden' })
   await checkTopology(page)
@@ -417,6 +445,85 @@ async function captureConnected(page) {
   await inspector.waitFor({ state: 'hidden' })
   await checkTopology(page)
   await page.getByRole('button', { name: '3D 液态地球' }).click()
+}
+
+async function checkProgressiveSelection() {
+  const { context, page } = await fixture()
+  const slowProbe = Promise.withResolvers()
+  try {
+    await page.route('**/api/nodes/8/metrics?*', async (route) => {
+      await slowProbe.promise
+      await route.fulfill({ json: history(8) })
+    })
+    await page.goto(origin)
+    const nimbus = page.locator('.node-card').filter({ has: page.getByRole('heading', { name: 'Nimbus Relay' }) })
+    await page.locator('.node-card').filter({ has: page.getByRole('heading', { name: 'Kite Relay' }) })
+      .locator('.card-latency').waitFor()
+    assert.equal(await nimbus.locator('.card-latency').count(), 0)
+    await canvasClick(page, 'beacon', false, 8)
+    await page.getByLabel('节点直连').waitFor()
+    await canvasClick(page, 'beacon', false, 16)
+    const pair = page.getByLabel('点对点遥测')
+    await pair.getByRole('button', { name: '以 B 为新起点' }).waitFor()
+    assert.deepEqual(await pair.locator('.pair-direction b').allTextContents(), ['待测', '待测'])
+    await page.waitForFunction(() => window.globeSample.dots.filter(({ radius }) => radius === 4.5).length === 2)
+    assert.equal(await page.evaluate(() => window.globeRefs().hits.arcs.length), 0)
+    slowProbe.resolve()
+    await nimbus.locator('.card-latency').waitFor()
+    await pair.locator('.pair-direction').first().getByText(/\d+ ms/).first().waitFor()
+    await page.waitForFunction(() => window.globeRefs().hits.arcs.length === 1)
+    await page.keyboard.press('Escape')
+    await pair.waitFor({ state: 'hidden' })
+
+    await page.getByRole('button', { name: 'Edge', exact: true }).click()
+    const groupLinks = page.locator('.deck-grid article').filter({ hasText: '互联链路' })
+    assert.equal(await groupLinks.locator('b').textContent(), '3 / 3')
+    const nav = page.locator('.main-nav a.current')
+    for (const [id, label] of [['backhaul', '回程'], ['fleet', '节点'], ['overview', '总览']]) {
+      await page.locator('#' + id).evaluate((section) => section.scrollIntoView({ behavior: 'instant' }))
+      await nav.getByText(label, { exact: true }).waitFor()
+    }
+  } finally {
+    slowProbe.resolve()
+    await context.close()
+  }
+}
+
+async function checkSessionRefresh() {
+  const { context, page } = await fixture({ admin: true })
+  let authed = false
+  let connections = 0
+  const reconnect = Promise.withResolvers()
+  try {
+    await page.route('**/api/me', (route) =>
+      route.fulfill({ json: { authed, site_name: 'Hello World Demo', public_page: true } }))
+    await page.routeWebSocket('**/api/ws*', async (ws) => {
+      if (++connections > 1) await reconnect.promise
+      ws.send(JSON.stringify({ nodes }))
+    })
+    await openFleet(page)
+    const finance = page.getByText('总剩余价值', { exact: true })
+    assert.equal(await finance.count(), 0)
+    const visibility = (hidden) => page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+    await visibility(true)
+    authed = true
+    await visibility(false)
+    await finance.waitFor()
+    assert.equal(await page.locator('.deck-live').textContent(), '实时')
+
+    await visibility(true)
+    authed = false
+    reconnect.resolve()
+    await visibility(false)
+    await finance.waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('.deck-live').textContent(), '实时')
+  } finally {
+    reconnect.resolve()
+    await context.close()
+  }
 }
 
 async function checkGlass(page) {
@@ -634,7 +741,7 @@ async function checkArcClick(page) {
       return document.elementFromPoint(box.x + x, box.y + y) === canvas &&
         hits.beacons.every((beacon) => {
           const label = beacon.label
-          return Math.hypot(x - beacon.x, y - beacon.y) > 16 && (!label ||
+          return Math.hypot(x - beacon.x, y - beacon.y) > 20 && (!label ||
             x < label.x - 4 || x > label.x + label.width + 4 || y < label.y - 4 || y > label.y + label.height + 4)
         })
     })
@@ -671,8 +778,12 @@ try {
   await guest.getByText('San Jose, United States', { exact: true }).waitFor()
   await checkWidth(guest)
   await checkTopology(guest)
+  assert.ok(await guest.locator('.hero-split').evaluate((hero) =>
+    hero.querySelector('.telemetry-deck').getBoundingClientRect().height === hero.querySelector('.globe').getBoundingClientRect().height))
   await capture(guest, 'preview.png')
   await captureConnected(guest)
+  await checkProgressiveSelection()
+  await checkSessionRefresh()
   await checkGlass(guest)
   const [snapshot] = await Promise.all([
     guest.waitForEvent('download'), guest.getByRole('button', { name: '导出 JSON 快照' }).click(),
@@ -684,8 +795,8 @@ try {
   assert.equal(await guest.locator('.fleet-table').getByText(billingLabels).count(), 0)
   await checkWidth(guest)
   await guest.getByRole('button', { name: '卡片视图' }).click()
-  await guest.getByLabel('对比 Nimbus Relay').check()
-  await guest.getByLabel('对比 Kite Relay').check()
+  await guest.getByRole('button', { name: '对比 Nimbus Relay' }).click()
+  await guest.getByRole('button', { name: '对比 Kite Relay' }).click()
   await guest.getByRole('button', { name: /^对比 ·/ }).click()
   await guest.locator('.compare-table').waitFor()
   assert.equal(await guest.locator('.compare-table').getByText(billingLabels).count(), 0)
@@ -729,6 +840,9 @@ try {
   const { context: adminContext, page: admin } = await fixture({ admin: true })
   await openFleet(admin)
   await admin.getByText('总剩余价值', { exact: true }).waitFor()
+  assert.equal(await admin.locator('.deck-grid article').count(), 8)
+  assert.ok(await admin.locator('.hero-split').evaluate((hero) =>
+    hero.querySelector('.telemetry-deck').getBoundingClientRect().height === hero.querySelector('.globe').getBoundingClientRect().height))
   await admin.locator('.node-card .finance-dates').first().waitFor()
   await admin.getByRole('button', { name: '自动旋转' }).click()
   assert.equal(await admin.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed'), 'true')
@@ -757,15 +871,15 @@ try {
   await admin.getByRole('heading', { name: '主题切换与互测托管' }).waitFor()
   await admin.getByRole('button', { name: '暂停本主题全部互测' }).click()
   await admin.getByText('已暂停 9 个互测任务', { exact: true }).waitFor()
-  assert.ok(meshTasks.every(({ nodes }) => !nodes.length))
+  assert.equal(meshTasks.length, 0)
   assert.equal(JSON.parse(site.meshSuspendedJson).reason, 'manual')
   await admin.getByRole('button', { name: '立即恢复本主题互测' }).click()
   await admin.getByText('运行中', { exact: true }).waitFor()
-  assert.ok(meshTasks.every(({ nodes }) => nodes.length === 8))
+  assert.ok(meshTasks.length === 9 && meshTasks.every(({ nodes }) => nodes.length === 8))
   await admin.getByLabel('目标 Hub 主题').selectOption('default')
   await Promise.all([admin.waitForNavigation(), admin.getByRole('button', { name: '取消本主题互测并切换主题' }).click()])
   assert.equal(selectedTheme, 'default')
-  assert.ok(meshTasks.every(({ nodes }) => !nodes.length))
+  assert.equal(meshTasks.length, 0)
   assert.equal(JSON.parse(site.meshSuspendedJson).reason, 'theme-switch')
   await admin.evaluate(() => fetch('/api/settings', {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'hello-world' }),
@@ -775,7 +889,7 @@ try {
       response.request().method() === 'PUT' && !response.request().postDataJSON().meshSuspendedJson),
     openFleet(admin),
   ])
-  assert.ok(meshTasks.every(({ nodes }) => nodes.length === 8))
+  assert.ok(meshTasks.length === 9 && meshTasks.every(({ nodes }) => nodes.length === 8))
   await adminContext.close()
   await guestContext.close()
 
@@ -871,7 +985,7 @@ try {
   assert.equal(await demo.getByRole('button', { name: '自动旋转' }).isDisabled(), true)
 
   await demo.getByRole('button', { name: '主题工坊' }).click()
-  await demo.getByRole('combobox', { name: '背景类型' }).selectOption('image')
+  await demo.getByRole('combobox', { name: /^背景类型/ }).selectOption('image')
   await demo.getByRole('button', { name: '夜幕棱镜' }).click()
   await demo.waitForFunction(() => document.querySelector('.ambient-media')?.naturalWidth > 0)
   await demo.getByRole('button', { name: '关闭', exact: true }).click()

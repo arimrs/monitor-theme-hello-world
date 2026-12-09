@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 const proxy = {
-  '/api': { target: process.env.MONITOR_HUB ?? 'http://127.0.0.1:9911', ws: true, changeOrigin: true },
+  '/api': { target: process.env.MONITOR_HUB ?? 'http://localhost:9911', ws: true, changeOrigin: true },
 }
 
 export default defineConfig({

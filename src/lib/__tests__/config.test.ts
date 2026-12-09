@@ -31,7 +31,7 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(defaults.glassOpacity, 62)
   assert.equal(defaults.glassSaturation, 155)
   assert.equal(defaults.liquidRefraction, true)
-  assert.equal(defaults.rasterOverlayIntensity, 10)
+  assert.equal(defaults.rasterOverlayIntensity, 0)
   assert.equal(manifest.config.filter((field) => field.type === 'title').length, 5)
   assert.equal(fields.length, 42)
   assert.equal(defaults.meshProbePort, 443)

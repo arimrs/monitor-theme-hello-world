@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cacheSiteMode, initialConfig, loadConfig } from './config'
-import { api, withTimeout } from './http'
+import { api, HttpError, withTimeout } from './http'
 import { parseHistory, parseNodes } from './protocol'
 import type { Config, Id, Me, Node } from './types'
 
@@ -63,6 +63,7 @@ export function useMonitor() {
     let bootstrap: AbortController | undefined
     let configReady = false
     let meReady = false
+    let hasSnapshot = false
     let poll: ReturnType<typeof setInterval> | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let watchdog: ReturnType<typeof setTimeout> | undefined
@@ -83,6 +84,7 @@ export function useMonitor() {
     }
 
     const setSnapshot = (list: Node[]) => {
+      hasSnapshot = true
       setNodes(list)
       setLoaded(true)
       setError('')
@@ -178,21 +180,23 @@ export function useMonitor() {
         stop()
         return
       }
-      setConnection('connecting')
+      if (!hasSnapshot) setConnection('connecting')
+      bootstrap?.abort()
       const current = new AbortController()
       bootstrap = current
-      if (!meReady) {
-        void withTimeout(15_000, (signal) => api<Me>('/api/me', { signal }), current.signal)
-          .then((value) => {
-            if (current.signal.aborted || document.hidden) return
-            setMe(value ?? {})
-            setMeError('')
-            meReady = true
-          })
-          .catch((cause: unknown) => {
-            if (!current.signal.aborted && !document.hidden) setMeError((cause as Error).message)
-          })
-      }
+      void withTimeout(15_000, (signal) => api<Me>('/api/me', { signal }), current.signal)
+        .then((value) => {
+          if (current.signal.aborted || document.hidden) return
+          setMe(value ?? {})
+          setMeError('')
+          meReady = true
+        })
+        .catch((cause: unknown) => {
+          if (current.signal.aborted || document.hidden) return
+          if (meReady && cause instanceof HttpError && cause.status === 401) {
+            setMe((previous) => ({ ...previous, authed: false }))
+          } else if (!meReady) setMeError((cause as Error).message)
+        })
       void snapshot()
       if (!configReady) {
         void loadConfig(current.signal).then((value) => {

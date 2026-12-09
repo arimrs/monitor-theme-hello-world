@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Check,
+  Columns3,
   Cpu,
   HardDrive,
   MemoryStick,
@@ -191,7 +193,10 @@ export const NodeCard = memo(function NodeCard({
 }) {
   const remark = str(node.public_remark).replace(/\[\s*LG\s*:[^\]]*\]/gi, '').trim()
   const rows = useMemo(
-    () => cardLatencyRows(rules, probes ?? [], (probe) => categoryFor(probe, node, nodes, mapping)),
+    () => {
+      const matches = cardLatencyRows(rules, probes ?? [], (probe) => categoryFor(probe, node, nodes, mapping))
+      return matches.some(({ probe }) => probe) ? matches : []
+    },
     [rules, probes, node, nodes, mapping],
   )
   return (
@@ -212,15 +217,17 @@ export const NodeCard = memo(function NodeCard({
             {location && <small className="geo-label" title={location}>{location}</small>}
           </div>
         </div>
-        <input
-          type="checkbox"
-          className="compare-check"
+        <button
+          type="button"
+          className="icon-button compare-toggle"
           aria-label={'对比 ' + node.name}
           title="加入节点对比"
           disabled={compareDisabled && !compared}
-          checked={compared}
-          onChange={() => toggleCompare(String(node.id))}
-        />
+          aria-pressed={compared}
+          onClick={() => toggleCompare(String(node.id))}
+        >
+          {compared ? <Check size={14} /> : <Columns3 size={14} />}
+        </button>
         <button className="icon-button card-arrow" aria-label={`查看 ${node.name} 详情`} onClick={() => onOpen(node.id)}>
           <ArrowUpRight size={17} />
         </button>
@@ -232,11 +239,13 @@ export const NodeCard = memo(function NodeCard({
       {remark && <p className="node-remark">{remark}</p>}
       <LiveGauges node={node} />
       <LiveTraffic node={node} />
-      <div className="card-latency" role="group" aria-label="近期探测时延与丢包率">
-        {rows.map(({ label, probe }, index) => (
-          <LatencyStrips key={index} label={label} probe={probe} />
-        ))}
-      </div>
+      {rows.length > 0 && (
+        <div className="card-latency" role="group" aria-label="近期探测时延与丢包率">
+          {rows.map(({ label, probe }, index) => (
+            <LatencyStrips key={index} label={label} probe={probe} />
+          ))}
+        </div>
+      )}
       <NodeFinance data={data} canShowFinance={canShowFinance} canShowExpiry={canShowExpiry} />
     </Glass>
   )

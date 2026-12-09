@@ -235,7 +235,7 @@ test('fleet hits win over passive dead zones, while the visible arc stays clicka
   assert.equal(hitGlobe(34, 30, { ...idle, beacons: [{ x: 34, y: 31, z: 1, beam }] })?.beacon, beam)
 })
 
-test('focused arcs show up to four compact RTT pills without transit captions', (t) => {
+test('focused arcs show up to three compact RTT pills with 12px clearance', (t) => {
   mockCanvasDocument(t)
   const links = beacons.slice(1).map((to) => linkBetween(beacons[0], to))
   const routes = new Map(links.map((link, index) => [link.key, traceFor(link,
@@ -247,9 +247,45 @@ test('focused arcs show up to four compact RTT pills without transit captions', 
   assert.equal(hits.arcs.length, 6)
   assert.equal(hits.endpoints.length, 0)
   assert.ok(hits.beacons.every((beacon) => !beacon.label))
-  assert.deepEqual(captions, Array(4).fill('50 ms'))
-  assert.equal(labels.length, 4)
-  assert.ok(labels.every((box) => clearSpace(box, labels.filter((label) => label !== box), 8)))
+  assert.deepEqual(captions, Array(3).fill('50 ms'))
+  assert.equal(labels.length, 3)
+  assert.ok(labels.every((box) => clearSpace(box, labels.filter((label) => label !== box), 12)))
+})
+
+test('six co-located beacons near the horizon fan out within the 3D sphere', (t) => {
+  mockCanvasDocument(t)
+  const amsterdam = beacons[2]
+  const cluster = Array.from({ length: 6 }, (_, index) => ({
+    ...amsterdam, node: { ...amsterdam.node, id: index + 10 },
+  }))
+  const grazing = { ...amsterdam, node: { ...amsterdam.node, id: 20 }, geo: { ...amsterdam.geo, lng: 1 } }
+  for (const mode of ['raster-globe', 'liquid-globe', 'nebula-globe'] as const) {
+    const view = { ...testView, mode, width: 390, height: 420, zoom: 1, lat: 0, lon: 85.5 }
+    const radius = Math.min(view.width * 0.36, view.height * 0.385)
+    const { beacons: placed } = renderGlobe(mockCanvas(), { beacons: [...cluster, grazing], links: [] }, view)
+    assert.equal(placed.length, 6)
+    assert.equal(new Set(placed.map(({ x, y }) => `${x},${y}`)).size, 6)
+    for (const { x, y, z } of placed) {
+      assert.ok(z > 0.08 && z < 0.25)
+      assert.ok(Math.hypot(x - view.width / 2, y - view.height * 0.49) <= radius - 6 + 1e-9)
+    }
+  }
+})
+
+test('an unmeasured pair draws both active halos without an arc', (t) => {
+  mockCanvasDocument(t)
+  const halos: number[] = []
+  const { arcs } = renderGlobe(mockCanvas([], [], halos), { beacons: beacons.slice(0, 3), links: [] },
+    { ...testView, mode: 'liquid-globe', focus: '1', peer: '2' })
+  assert.deepEqual(halos, [22, 22, 14])
+  assert.deepEqual(arcs, [])
+})
+
+test('beacon hit testing includes points up to 18px away', () => {
+  const beam = beacons[0]
+  const hits = { beacons: [{ x: 30, y: 30, z: 1, beam }], arcs: [], endpoints: [] }
+  assert.equal(hitGlobe(48, 30, hits)?.beacon, beam)
+  assert.equal(hitGlobe(48.01, 30, hits), undefined)
 })
 
 test('a transit tag can move farther out when co-located POPs block the nearest candidates', () => {

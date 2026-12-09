@@ -14,7 +14,8 @@
 }
 
 :root {
-  font-family: "Inter Variable", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Noto Color Emoji", sans-serif;
+  --sans: "Inter Variable", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Noto Color Emoji", sans-serif;
+  font-family: var(--sans);
   --base: #060913;
   --ink: #f8fafc;
   --secondary: #e2e8f0;
@@ -231,9 +232,10 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 }
 .signal-dot { display: inline-block; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; }
 
-.globe-stage { display: grid; gap: 10px; min-width: 0; container-type: inline-size; }
+.globe-stage { display: grid; min-width: 0; container-type: inline-size; }
+.globe-inspector { grid-column: 1 / -1; min-width: 0; container-type: inline-size; }
 .globe {
-  height: var(--globe-height); min-width: 0; overflow: hidden; isolation: isolate;
+  min-height: var(--globe-height); min-width: 0; overflow: hidden; isolation: isolate; contain: size;
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; padding: 17px;
   background: var(--map-field);
 }
@@ -270,9 +272,10 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .stage-key > div span { gap: 4px; font-size: 12px; }
 .stage-key i { background: var(--tone); }
 .node-picker { flex: none; gap: 5px; padding: 6px 10px; color: var(--secondary); }
-.node-picker select { width: 132px; max-width: 140px; padding-right: 4px; border: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 600; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.node-picker select { width: 148px; padding-right: 4px; border: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 600; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .mesh-notice { justify-self: center; max-width: 100%; width: max-content; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; font-size: 12px; padding: 6px 12px; border-radius: 12px; }
 .mesh-notice span { max-height: 3.8em; overflow: auto; }
+.mesh-notice .icon-button { min-width: 24px; min-height: 24px; padding: 3px; }
 .matrix-panel .control { color: var(--secondary); border: 1px solid var(--line); border-radius: 9px; background: var(--detail); font-size: 12px; padding: 4px 7px; }
 .globe[data-view="topology"] .mesh-notice { margin-bottom: 6px; }
 .matrix-panel { grid-row: 2; min-height: 0; min-width: 0; position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-deep); display: flex; flex-direction: column; overflow: hidden; }
@@ -285,7 +288,7 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .mesh-table th > span { display: block; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mesh-table .mesh-blank small { white-space: nowrap; display: block; font: 600 12px var(--mono); opacity: .85; margin-top: 2px; }
 .mesh-table .heat-cell { min-height: 35px; }
-.peering-card { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--radius); font-size: 12px; }
+.peering-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px 12px; border-radius: var(--radius); font-size: 12px; }
 .peering-card header strong { min-width: 0; font-size: 14px; font-weight: 700; }
 .peering-card header strong, .peer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peering-card header .icon-button { flex: none; min-width: 32px; min-height: 32px; }
@@ -392,7 +395,11 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .node-card { padding: 16px; display: flex; flex-direction: column; min-width: 0; transition: border-color .2s ease, box-shadow .2s ease; }
 .node-grid[data-density="compact"] .node-card { padding: 11px; }
 .node-grid[data-density="compact"] .gauges { margin: 8px 0; gap: 5px; }
-.node-card:hover { border-color: var(--accent-line); box-shadow: inset 0 1px #dbcaff20, 0 10px 32px #07051226; }
+.node-card:hover { border-color: var(--line-high); box-shadow: var(--specular), var(--elevation), var(--hud-shadow); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .node-card { transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
+  .node-card:hover { transform: translateY(-2px); }
+}
 .node-card-header, .node-subtitle, .node-tags { display: flex; align-items: center; }
 .node-card-header { gap: 9px; }
 .node-flag {
@@ -405,6 +412,12 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .node-identity .node-link { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
 .node-link:hover { color: var(--accent-ink); }
 .card-arrow { min-width: 28px; min-height: 28px; padding: 0; color: var(--accent-ink); align-self: flex-start; }
+.compare-toggle.icon-button {
+  min-width: 28px; min-height: 28px; padding: 0; align-self: flex-start;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--detail); box-shadow: var(--specular); color: var(--muted);
+}
+.compare-toggle.icon-button[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-ink); }
 .node-tags { flex-wrap: wrap; gap: 5px; margin-top: 4px; }
 .geo-label { display: block; max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-tags .geo-label { flex: 0 1 auto; }
@@ -421,7 +434,7 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .gauge > div:first-child { display: flex; gap: 5px; align-items: center; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
 .gauge svg { color: var(--accent-ink); }
 .gauge small { margin-left: auto; font: 600 12px var(--mono); color: var(--secondary); }
-.bar { height: 4px; background: color-mix(in srgb, var(--dim) 19%, transparent); border-radius: 99px; overflow: hidden; }
+.bar { height: 5px; background: color-mix(in srgb, var(--dim) 25%, transparent); border-radius: 99px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--bar-color, var(--accent)) 60%, transparent), var(--bar-color, var(--accent))); transition: width .33s ease; }
 .node-speed { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; color: var(--muted); }
 .node-speed > span, .table-dual { display: inline-flex; align-items: center; gap: 4px; }
@@ -714,7 +727,7 @@ form.mesh-port .control { max-width: 110px; }
 }
 .quota small {font-size:12px;color:var(--muted);}
 .quota small.tone-red,.quota small.tone-amber {color:var(--tone);}
-.compare-check,.compare-picker input {accent-color:var(--accent);cursor:pointer;}
+.compare-picker input {accent-color:var(--accent);cursor:pointer;}
 .compare-picker {gap:8px;margin-bottom:18px;}
 .compare-picker label {cursor:pointer;display:flex;align-items:center;gap:4px;}
 .drawer.compare-drawer {width:min(900px,96vw);}
@@ -842,7 +855,7 @@ form.mesh-port .control { max-width: 110px; }
 .route-notice { font-size: 12px; color: var(--accent-ink); }
 .route-footnote { font-size: 12px; color: var(--muted); line-height: 1.5; }
 
-.hero-split {--globe-height:clamp(430px,36vw,530px);display:grid;grid-template-columns:minmax(340px,36fr) minmax(0,64fr);gap:16px;align-items:start}
+.hero-split {--globe-height:clamp(430px,36vw,530px);display:grid;grid-template-columns:minmax(340px,36fr) minmax(0,64fr);gap:16px;align-items:stretch}
 .hero-split:not(.deck-only)>.telemetry-deck {min-height:var(--globe-height)}
 .telemetry-deck {min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .telemetry-deck header {display:flex;align-items:center;gap:10px;min-width:0;padding:14px 16px;border-bottom:1px solid var(--line)}
@@ -860,7 +873,7 @@ form.mesh-port .control { max-width: 110px; }
 .deck-grid article:nth-child(odd):last-child { grid-column: span 2; }
 .deck-label {display:flex;align-items:center;gap:7px;color:var(--secondary);font-size:12px;font-weight: 600}
 .deck-label svg {color:var(--muted)}
-.deck-grid article b {font:700 clamp(19px,1.85vw,27px)/1.2 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.deck-grid article b {font:700 clamp(20px,1.9vw,28px)/1.18 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.02em;overflow-wrap:anywhere}
 .deck-grid article small,.deck-grid em {font-size:12px;color:var(--muted);font-style:normal}
 .deck-grid em {color:var(--accent-ink)}
 .hero-split.deck-only {grid-template-columns:1fr}
