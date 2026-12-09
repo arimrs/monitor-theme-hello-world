@@ -294,10 +294,18 @@ export function useMeshData(nodes: Node[], refresh: number, refreshKey: number, 
     const signal = controller.signal
     const ttl = Math.max(30, refresh) * 1000
     const retryAfter = new Map<string, number>()
-    const due = (id: string) => Math.max((cache.current.get(id)?.when ?? 0) + ttl, retryAfter.get(id) ?? 0)
+    const pollInterval = () => {
+      const hasMeshSamples = ids.some((id) =>
+        cache.current.get(id)?.probes.some(({ name }) => matchesMeshPrefix(name) || managedMeshName.test(name.trim())),
+      )
+      return ids.length >= 2 && !hasMeshSamples ? Math.min(15_000, ttl) : ttl
+    }
+    const due = (id: string, interval: number) =>
+      Math.max((cache.current.get(id)?.when ?? 0) + interval, retryAfter.get(id) ?? 0)
     const tick = async () => {
       const now = Date.now()
-      const stale = ids.filter((id) => due(id) <= now)
+      const interval = pollInterval()
+      const stale = ids.filter((id) => due(id, interval) <= now)
       let error = ''
       const publish = () => {
         flush ??= setTimeout(() => {
@@ -329,7 +337,8 @@ export function useMeshData(nodes: Node[], refresh: number, refreshKey: number, 
       if (signal.aborted || document.hidden) return
       if (!stale.length) publish()
       if (ids.length) {
-        const next = Math.min(...ids.map(due)) - Date.now()
+        const nextInterval = pollInterval()
+        const next = Math.min(...ids.map((id) => due(id, nextInterval))) - Date.now()
         timeout = setTimeout(tick, Math.max(250, next))
       }
     }

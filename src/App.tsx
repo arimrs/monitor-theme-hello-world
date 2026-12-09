@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { useMonitor } from './lib/api'
 import { accentColors } from './lib/accents'
+import { adminNodes, resumeMeshTasks } from './lib/admin'
 import { meshSyncSignature, runAdminAutoSync } from './lib/autoSync'
 import {
   cacheSiteMode,
@@ -37,6 +38,7 @@ import {
   fields,
   localPrefs,
   jsonObject,
+  parseMeshSuspension,
   resolveTone,
   saveConfig,
   saveLocal,
@@ -173,8 +175,8 @@ function QuickDock({
         <SlidersHorizontal size={16} />
         <span>主题工坊</span>
       </button>
-      <a className="control admin-entry" href="/admin/" title={admin ? '进入后台' : '登录后台'}>
-        <Wrench size={15} />
+      <a className="control admin-entry" data-admin={admin ? 'true' : 'false'} href="/admin/" title={admin ? '已识别管理员会话 · 进入后台' : '登录后台'}>
+        {admin ? <span className="signal-dot" style={{ color: 'var(--green)' }} aria-hidden="true" /> : <Wrench size={15} />}
         <span>{admin ? '进入后台' : '登录'}</span>
       </a>
       {open && (
@@ -302,7 +304,7 @@ function AppHeader({
 export function App() {
   const raw = useMonitor()
   const [preview, setPreview] = useState(readCalibrations)
-  const admin = raw.me.authed === true
+  const admin = raw.admin
   useEffect(() => {
     if (raw.me.public_page === false && !admin) location.href = '/admin/'
   }, [raw.me.public_page, admin])
@@ -377,7 +379,8 @@ export function App() {
   const [refresh, setRefresh] = useState(0)
   const [syncing, setSyncing] = useState(0)
   const [syncFailed, setSyncFailed] = useState(false)
-  const syncState = syncing > 0 ? '正在自动同步 ASN 与节点互测…' :
+  const [resumingMesh, setResumingMesh] = useState(false)
+  const syncState = syncing > 0 || resumingMesh ? '正在自动同步 ASN 与节点互测…' :
     syncFailed ? '自动同步未完成，请在主题工坊检查互测状态。' : undefined
   const syncedSignature = useRef<string | undefined>(undefined)
   const activeSync = useRef<Promise<void> | undefined>(undefined)
@@ -502,6 +505,30 @@ export function App() {
     }
   }, [syncSignature, acceptSitePatch])
   const rates = useMemo(() => ratesFrom(config.exchangeRatesJson), [config.exchangeRatesJson])
+  const suspension = useMemo(() => parseMeshSuspension(siteConfig.meshSuspendedJson), [siteConfig.meshSuspendedJson])
+  const meshPausedReason = suspension?.paused ? suspension.reason : undefined
+  const handleResumeMesh = useCallback(async () => {
+    if (!admin || resumingMesh) return
+    setResumingMesh(true)
+    setSyncFailed(false)
+    try {
+      const fleet = await adminNodes()
+      const result = await resumeMeshTasks(
+        fleet,
+        siteConfig.meshProbePort,
+        readMeta(siteConfig.nodeMetaJson),
+        jsonObject(siteConfig.meshProbeMappingJson),
+        siteConfig.meshSuspendedJson,
+      )
+      if (result.configPatch) acceptSitePatch(result.configPatch)
+      setRefresh((value) => value + 1)
+      if (result.failures.length) setSyncFailed(true)
+    } catch {
+      setSyncFailed(true)
+    } finally {
+      setResumingMesh(false)
+    }
+  }, [admin, resumingMesh, siteConfig, acceptSitePatch])
   const { probes, error: meshError } = useMeshData(monitor.nodes, config.meshRefreshSec, refresh)
   const { links, geography } = useMemo(
     () => buildFleetTopology(monitor.nodes, probes, meta, config.cityRulesText, config.meshProbeMappingJson),
@@ -845,6 +872,10 @@ export function App() {
                   tone={tone}
                   accent={accent}
                   siteName={siteName}
+                  admin={admin}
+                  meshPausedReason={meshPausedReason}
+                  onResumeMesh={meshPausedReason === 'manual' ? handleResumeMesh : undefined}
+                  onOpenStudio={() => setStudio(true)}
                   connection={monitor.connection}
                   ready={
                     monitor.loaded && monitor.nodes.every((node) => !node.online || probes.has(String(node.id)))
@@ -1013,7 +1044,7 @@ export function App() {
           <ThemeStudioModal
             config={{ ...config, trafficLedgerJson: draft.trafficLedgerJson ?? JSON.stringify(accounting.ledger) }}
             nodes={monitor.nodes}
-            admin={monitor.me.authed === true}
+            admin={admin}
             close={closeStudio}
             patch={changeDraft}
             save={save}

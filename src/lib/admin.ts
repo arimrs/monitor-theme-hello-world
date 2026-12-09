@@ -1,4 +1,5 @@
 import ipaddr from 'ipaddr.js'
+import { fetchMe, isMeAdmin } from './api'
 import { probeCategory } from './backhaul'
 import { getSiteConfig, jsonObject, parseMeshSuspension, positiveId, saveConfig, type MeshSuspension } from './config'
 import { counterKeys, validBytes, trafficModes, type TrafficPatch, type QuotaPatch } from './traffic'
@@ -11,9 +12,10 @@ import { record } from './schema.mjs'
 import type { Config, MetaMap, Node, NodeMeta } from './types'
 
 export async function adminNodes() {
-  const response = await api<unknown>('/api/nodes')
-  if (record(response).admin !== true) throw new Error('需要以管理员身份重新登录')
-  return parseNodes(response)
+  const payload = record(await api<unknown>('/api/nodes'))
+  const admin = payload.admin === undefined ? isMeAdmin(await fetchMe()) : payload.admin === true
+  if (!admin) throw new Error('需要以管理员身份重新登录')
+  return parseNodes(payload)
 }
 
 export type Task = {
@@ -26,6 +28,15 @@ export type Task = {
 }
 type PlannedTask = { name: string; target: string; consumerIds: number[]; task?: Task; needsUpdate?: true }
 type MeshOptions = { syncPorts?: boolean; mapping?: Record<string, unknown> }
+type MeshResult = {
+  created: number
+  applied: number
+  skipped: number
+  failures: string[]
+  matchedByIp: { task: Task; targetId: number }[]
+  configPatch?: Partial<Config>
+  pausedReason?: MeshSuspension['reason']
+}
 const meshLock = 'hello-world:mesh-provision'
 const probeLimit = 64
 
@@ -375,7 +386,9 @@ async function applyMeshAssignments(additions: Map<number, Task[]>, assigned: Ma
   return { applied, failures }
 }
 
-async function provisionMeshUnlocked(nodes: Node[], port: number, nodeMeta?: MetaMap, options?: MeshOptions, persistMappings = false) {
+async function provisionMeshUnlocked(
+  nodes: Node[], port: number, nodeMeta?: MetaMap, options?: MeshOptions, persistMappings = false,
+): Promise<MeshResult> {
   const { planned, skipped, assigned, matchedByIp } = meshPlan(
     nodes,
     await getTasks(),
@@ -540,22 +553,23 @@ export function suspendMeshTasks(nodes: Node[], mapping: Record<string, unknown>
   return withHubLock(meshLock, () => suspendMeshTasksUnlocked(nodes, mapping, reason))
 }
 
-const emptyMeshResult = () => ({
-  created: 0, applied: 0, skipped: 0, failures: [] as string[],
-  matchedByIp: [] as { task: Task; targetId: number }[], configPatch: undefined as Partial<Config> | undefined,
+const emptyMeshResult = (pausedReason?: MeshSuspension['reason']): MeshResult => ({
+  created: 0, applied: 0, skipped: 0, failures: [], matchedByIp: [],
+  ...(pausedReason && { pausedReason }),
 })
 
 async function resumeMeshTasksUnlocked(
   nodes: Node[], port: number, meta: MetaMap, mapping: Record<string, unknown>, snapshot: MeshSuspension,
 ) {
-  const tasks = await getTasks()
+  const savedAssignments = Object.entries(snapshot.tasks)
+  const tasks = savedAssignments.length ? await getTasks() : []
   const byId = new Map(tasks.map((task) => [String(task.id), task]))
   const assigned = new Map(fleetIds(nodes).map((id) => [id, new Set(
     tasks.filter((task) => task.nodes.includes(id)).map((task) => task.id),
   )]))
   const additions = new Map<number, Task[]>()
   let skipped = 0
-  for (const [taskId, consumers] of Object.entries(snapshot.tasks)) {
+  for (const [taskId, consumers] of savedAssignments) {
     const task = byId.get(taskId)
     if (!task) continue
     for (const id of consumers) {
@@ -595,14 +609,20 @@ export function resumeMeshTasks(
         if (!nodes.length) return emptyMeshResult()
         return provisionMeshUnlocked(nodes, port, meta, { syncPorts: options?.syncPorts, mapping: effectiveMapping }, true)
       }
-      if (options?.automatic && snapshot.reason === 'manual') return emptyMeshResult()
+      if (options?.automatic && snapshot.reason === 'manual') return emptyMeshResult('manual')
       if (options?.provisionOnly) throw new Error('请先恢复互测，再部署或校准任务')
       if (snapshot.reason === 'theme-switch') {
-        const selected = (await getInstalledThemes()).find((theme) => theme.selected)
-        if (!selected) throw new Error('无法确认 Hub 当前使用的主题')
-        if (selected.short !== 'hello-world') {
-          if (options?.automatic) return emptyMeshResult()
-          throw new Error('请先在 Hub 选用 Hello World，再恢复互测')
+        const themes = await getInstalledThemes().catch((error: unknown) => {
+          if (error instanceof HttpError && [404, 405].includes(error.status)) return undefined
+          throw error
+        })
+        if (themes) {
+          const selected = themes.find((theme) => theme.selected)
+          if (!selected) throw new Error('无法确认 Hub 当前使用的主题')
+          if (selected.short.toLowerCase() !== 'hello-world') {
+            if (options?.automatic) return emptyMeshResult('theme-switch')
+            throw new Error('请先在 Hub 选用 Hello World，再恢复互测')
+          }
         }
       }
       return resumeMeshTasksUnlocked(nodes, port, meta, effectiveMapping, snapshot)

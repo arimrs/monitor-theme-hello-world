@@ -1,6 +1,6 @@
 import { loadEarthRelief } from '../lib/earth-relief'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import { Crosshair, Minus, Plus, RotateCcw, X, ArrowUpRight, LocateFixed } from 'lucide-react'
+import { Crosshair, Minus, Plus, RefreshCw, X, ArrowUpRight, LocateFixed } from 'lucide-react'
 import {
   asnFor,
   buildMeshPairs,
@@ -28,6 +28,10 @@ type Props = {
   tone: 'light' | 'dark'
   accent: string
   siteName: string
+  admin?: boolean
+  meshPausedReason?: 'manual' | 'theme-switch'
+  onResumeMesh?: () => void
+  onOpenStudio?: () => void
   connection: 'live' | 'polling' | 'connecting'
   ready: boolean
   error: string
@@ -59,6 +63,10 @@ export function GlobeCanvas({
   tone,
   accent,
   siteName,
+  admin,
+  meshPausedReason,
+  onResumeMesh,
+  onOpenStudio,
   connection,
   ready,
   error,
@@ -644,16 +652,24 @@ export function GlobeCanvas({
                     </button>
                     <button
                       className="icon-button"
-                      title={config.globeAutoRotate && focus ? '自动旋转（选中节点时已暂停）' : '自动旋转'}
+                      title={
+                        flat
+                          ? '2D 地图不支持自动旋转'
+                          : config.globeAutoRotate && focus
+                            ? '自动旋转（选中节点时已暂停，点击恢复）'
+                            : config.globeAutoRotate
+                              ? '自动旋转：已开启（点击暂停）'
+                              : '自动旋转：已关闭（点击开启）'
+                      }
                       aria-label="自动旋转"
                       disabled={flat}
-                      aria-pressed={config.globeAutoRotate && !focus}
+                      aria-pressed={config.globeAutoRotate && !focus && !flat}
                       onClick={() => {
                         clearSelection()
                         onChange({ globeAutoRotate: Boolean(focus) || !config.globeAutoRotate })
                       }}
                     >
-                      <RotateCcw size={15} />
+                      <RefreshCw size={15} className={config.globeAutoRotate && !focus && !flat ? 'spin-slow' : ''} />
                     </button>
                   </div>
                 </>
@@ -693,8 +709,18 @@ export function GlobeCanvas({
                     error ||
                     (!ready
                       ? '正在读取互测数据…'
-                      : '暂未配置节点间直连探针（管理员登录后自动部署并识别 ASN）')}
+                      : admin && meshPausedReason === 'manual'
+                        ? '本主题互测已手动暂停'
+                        : admin
+                          ? '已识别管理员 · 等待节点上报互测结果（约 15–60 秒）'
+                          : '暂未配置节点间直连探针')}
                 </span>
+                {admin && empty && !syncState && !error && meshPausedReason === 'manual' && onResumeMesh && (
+                  <button className="control mesh-notice-action" onClick={onResumeMesh}>立即恢复</button>
+                )}
+                {admin && empty && !syncState && !error && meshPausedReason !== 'manual' && onOpenStudio && (
+                  <button className="control mesh-notice-action" onClick={onOpenStudio}>互测设置</button>
+                )}
                 {onDismissSync && (
                   <button className="icon-button" aria-label="关闭同步提示" onClick={onDismissSync}><X size={14} /></button>
                 )}

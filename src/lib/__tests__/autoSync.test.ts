@@ -251,10 +251,12 @@ test('returning to Hello World restores saved assignments and provisions new pee
   // An existing tab with an old config must leave the assignments suspended.
   const inactive = await runAdminAutoSync(complete)
   assert.equal(inactive.configPatch?.meshSuspendedJson, snapshot)
+  assert.equal(inactive.pausedReason, 'theme-switch')
   assert.deepEqual(writes, [])
   selected = 'hello-world'
   const result = await runAdminAutoSync(complete, 443, {}, snapshot)
   assert.deepEqual([result.meshCreated, result.meshApplied, result.failures], [1, 6, undefined])
+  assert.equal(result.pausedReason, undefined)
   assert.deepEqual(assignments.slice(0, 2), [[2, [30, 10]], [1, [20]]])
   assert.ok(assignments.every(([id, probes]) => id !== 99 && !probes.includes(99)))
   assert.deepEqual(tasks.map(({ nodes }) => nodes.sort()), [[2, 3], [1, 3], [2], [1, 2]])
@@ -282,6 +284,7 @@ test('a manual pause still permits ASN discovery but blocks every mesh write', a
   })
   const result = await runAdminAutoSync(meta, 443, {}, snapshot)
   assert.deepEqual([result.asnUpdated, result.meshCreated, result.meshApplied, result.failures], [1, 0, 0, undefined])
+  assert.equal(result.pausedReason, 'manual')
   assert.deepEqual(requests, [])
   assert.equal(site.meshSuspendedJson, snapshot)
   assert.equal(readMeta(site.nodeMetaJson)[1].asn, 'AS64512')

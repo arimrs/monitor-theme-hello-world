@@ -497,9 +497,11 @@ async function checkSessionRefresh() {
   try {
     await page.route('**/api/me', (route) =>
       route.fulfill({ json: { authed, site_name: 'Hello World Demo', public_page: true } }))
+    await page.route('**/api/nodes', (route) =>
+      route.fulfill({ json: { admin: authed, nodes: authed ? adminNodes : nodes } }))
     await page.routeWebSocket('**/api/ws*', async (ws) => {
       if (++connections > 1) await reconnect.promise
-      ws.send(JSON.stringify({ nodes }))
+      ws.send(JSON.stringify({ admin: authed, nodes: authed ? adminNodes : nodes }))
     })
     await openFleet(page)
     const finance = page.getByText('总剩余价值', { exact: true })
@@ -640,13 +642,13 @@ async function checkSelectionRotate(page) {
   const waitForSpin = async () => page.waitForFunction((lon) => window.globeRefs().camera.lon !== lon, (await camera(page)).lon)
   const expectPaused = async (selector) => {
     await page.locator(selector).waitFor()
-    assert.equal(await rotate.getAttribute('title'), '自动旋转（选中节点时已暂停）')
+    assert.equal(await rotate.getAttribute('title'), '自动旋转（选中节点时已暂停，点击恢复）')
     const selected = await camera(page)
     await delay(300)
     assert.deepEqual(await camera(page), selected)
     return selected
   }
-  await rotate.click()
+  if ((await rotate.getAttribute('aria-pressed')) !== 'true') await rotate.click()
   await waitForSpin()
   await canvasClick(page, 'beacon')
   const selected = await expectPaused('.pin-banner')
@@ -685,7 +687,7 @@ async function checkRotate(page, mode, checkRelief = false) {
   const rotate = page.getByRole('button', { name: '自动旋转' })
   const stage = page.locator('.globe canvas')
   assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), mode === 'reduce')
-  await rotate.click()
+  if ((await rotate.getAttribute('aria-pressed')) !== 'true') await rotate.click()
   assert.equal(await rotate.getAttribute('aria-pressed'), 'true')
   const beacon = await stage.evaluate((canvas) => {
     const box = canvas.getBoundingClientRect()
@@ -844,9 +846,11 @@ try {
   assert.ok(await admin.locator('.hero-split').evaluate((hero) =>
     hero.querySelector('.telemetry-deck').getBoundingClientRect().height === hero.querySelector('.globe').getBoundingClientRect().height))
   await admin.locator('.node-card .finance-dates').first().waitFor()
-  await admin.getByRole('button', { name: '自动旋转' }).click()
   assert.equal(await admin.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed'), 'true')
   await admin.getByRole('button', { name: '自动旋转' }).click()
+  assert.equal(await admin.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed'), 'false')
+  await admin.getByRole('button', { name: '自动旋转' }).click()
+  assert.equal(await admin.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed'), 'true')
   await admin.getByRole('button', { name: '主题工坊' }).click()
   await admin.getByRole('button', { name: '流量与续费校准' }).click()
   await admin.getByLabel(/显示总览资产卡片/).waitFor()
@@ -958,7 +962,9 @@ try {
   assert.deepEqual(await demo.locator('.main-nav a').allTextContents(), [' 总览', ' 节点', ' 回程'])
   assert.equal(await demo.locator('.node-card').count(), 9)
   assert.equal(await demo.locator('.card-latency .latency-reading').count(), 27)
-  assert.deepEqual(await camera(demo), { lon: 35, lat: 36, zoom: 1 })
+  const initialCam = await camera(demo)
+  assert.equal(initialCam.lat, 36)
+  assert.equal(initialCam.zoom, 1)
   await demo.waitForFunction(() => performance.getEntriesByType('resource').some(({ name }) => name.includes('/assets/earth-relief-')))
   await demo.waitForFunction(() => document.fonts.status === 'loaded')
   const measurements = await demo.locator('.node-card .gauges, .node-card .node-speed').allTextContents()
@@ -976,6 +982,9 @@ try {
     window.earthRaster = undefined
     return Math.min(720, Math.ceil(diameter * devicePixelRatio))
   })
+  if ((await demo.getByRole('button', { name: '自动旋转' }).getAttribute('aria-pressed')) === 'true') {
+    await demo.getByRole('button', { name: '自动旋转' }).click()
+  }
   await demo.getByRole('button', { name: '3D 大气地球' }).click()
   await demo.waitForFunction((resolution) => window.earthRaster === resolution, hdRaster)
   await capture(demo, join(qa, 'globe-nebula-hd.png'))

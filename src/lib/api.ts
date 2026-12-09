@@ -1,13 +1,32 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { cacheSiteMode, initialConfig, loadConfig } from './config'
 import { api, HttpError, withTimeout } from './http'
 import { parseHistory, parseNodes } from './protocol'
+import { record } from './schema.mjs'
 import type { Config, Id, Me, Node } from './types'
 
 export { api }
 const POLL_MS = 5_000
 const RETRY_MS = 30_000
 const STALL_MS = 12_000
+const FOCUS_THROTTLE_MS = 3_000
+
+export function isMeAdmin(me: Me | undefined | null): boolean {
+  return me?.authed === true || me?.admin === true || me?.authenticated === true || me?.logged_in === true
+}
+
+export function parseNodesAdmin(input: unknown): boolean | undefined {
+  const { admin } = record(input)
+  return typeof admin === 'boolean' ? admin : undefined
+}
+
+export function fetchMe(signal?: AbortSignal) {
+  return api<Me>('/api/me', {
+    signal,
+    cache: 'no-store',
+    headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
+  })
+}
 
 export async function frameText(data: string | Blob) {
   if (typeof data === 'string') return data
@@ -45,9 +64,13 @@ export function useVisible() {
 
 export function useMonitor() {
   const [nodes, setNodes] = useState<Node[]>([])
+  const [nodesAdmin, setNodesAdmin] = useState<boolean | undefined>()
+  const updateNodes = useCallback((payload: unknown) => {
+    setNodes(parseNodes(payload))
+    setNodesAdmin(parseNodesAdmin(payload))
+  }, [])
   const refreshNodes = async () => {
-    const list = parseNodes(await withTimeout(15000, (signal) => api('/api/nodes', { signal })))
-    setNodes(list)
+    updateNodes(await api<unknown>('/api/nodes'))
   }
   const [me, setMe] = useState<Me>({})
   const [loaded, setLoaded] = useState(false)
@@ -64,12 +87,15 @@ export function useMonitor() {
     let configReady = false
     let meReady = false
     let hasSnapshot = false
+    let live = false
+    let lastFocus = performance.now()
     let poll: ReturnType<typeof setInterval> | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let watchdog: ReturnType<typeof setTimeout> | undefined
 
     const stop = () => {
       generation += 1
+      live = false
       clearInterval(poll)
       clearTimeout(retry)
       clearTimeout(watchdog)
@@ -83,9 +109,9 @@ export function useMonitor() {
       current?.close()
     }
 
-    const setSnapshot = (list: Node[]) => {
+    const setSnapshot = (payload: unknown) => {
+      updateNodes(payload)
       hasSnapshot = true
-      setNodes(list)
       setLoaded(true)
       setError('')
     }
@@ -97,11 +123,12 @@ export function useMonitor() {
       const version = generation
       const timeout = setTimeout(() => current.abort('timeout'), 15_000)
       try {
-        const list = parseNodes(await api<unknown>('/api/nodes', { signal: current.signal }))
-        if (generation === version && !current.signal.aborted && !document.hidden) setSnapshot(list)
+        const payload = await api<unknown>('/api/nodes', { signal: current.signal })
+        if (generation === version && !current.signal.aborted && !document.hidden) setSnapshot(payload)
       } catch (cause) {
         if (
           generation === version &&
+          !live &&
           !document.hidden &&
           (!current.signal.aborted || current.signal.reason === 'timeout')
         ) {
@@ -141,6 +168,7 @@ export function useMonitor() {
       socket = current
       const fail = () => {
         if (socket !== current) return
+        live = false
         socket = undefined
         clearTimeout(watchdog)
         current.close()
@@ -156,15 +184,18 @@ export function useMonitor() {
         decoded = decoded
           .then(async () => {
             if (socket !== current || document.hidden) return
-            const list = parseNodes(JSON.parse(await frameText(event.data)))
+            const payload: unknown = JSON.parse(await frameText(event.data))
             if (socket !== current || current.readyState !== WebSocket.OPEN || document.hidden) return
+            setSnapshot(payload)
+            live = true
             arm()
-            clearInterval(poll)
+            if (poll) {
+              clearInterval(poll)
+              request?.abort()
+              request = undefined
+            }
             clearTimeout(retry)
             poll = retry = undefined
-            request?.abort()
-            request = undefined
-            setSnapshot(list)
             setConnection('live')
           })
           .catch(() => {
@@ -184,7 +215,7 @@ export function useMonitor() {
       bootstrap?.abort()
       const current = new AbortController()
       bootstrap = current
-      void withTimeout(15_000, (signal) => api<Me>('/api/me', { signal }), current.signal)
+      void withTimeout(15_000, fetchMe, current.signal)
         .then((value) => {
           if (current.signal.aborted || document.hidden) return
           setMe(value ?? {})
@@ -194,7 +225,9 @@ export function useMonitor() {
         .catch((cause: unknown) => {
           if (current.signal.aborted || document.hidden) return
           if (meReady && cause instanceof HttpError && cause.status === 401) {
-            setMe((previous) => ({ ...previous, authed: false }))
+            setMe((previous) => ({
+              ...previous, authed: false, admin: false, authenticated: false, logged_in: false,
+            }))
           } else if (!meReady) setMeError((cause as Error).message)
         })
       void snapshot()
@@ -209,13 +242,30 @@ export function useMonitor() {
       connect()
     }
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted || document.hidden) return
+      stop()
+      start()
+    }
+    const onFocus = () => {
+      const now = performance.now()
+      if (document.hidden || now - lastFocus < FOCUS_THROTTLE_MS) return
+      lastFocus = now
+      start()
+    }
+
     document.addEventListener('visibilitychange', start)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('pageshow', onPageShow)
     start()
     return () => {
       document.removeEventListener('visibilitychange', start)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('pageshow', onPageShow)
       stop()
     }
-  }, [])
+  }, [updateNodes])
 
-  return { nodes, refreshNodes, me, loaded, initial, connection, error: error || meError }
+  const admin = nodesAdmin === true || isMeAdmin(me)
+  return { nodes, refreshNodes, me, admin, loaded, initial, connection, error: error || meError }
 }

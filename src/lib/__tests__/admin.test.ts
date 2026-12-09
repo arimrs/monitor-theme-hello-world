@@ -1,17 +1,45 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import {
-  discoverNodes, getInstalledThemes, identifyThemeMeshTasks, isPrivateOrReservedIp, meshPlan, nodeIps,
+  adminNodes, discoverNodes, getInstalledThemes, identifyThemeMeshTasks, isPrivateOrReservedIp, meshPlan, nodeIps,
   provisionMesh, resumeMeshTasks, suspendMeshTasks, switchHubTheme, type Task,
 } from '../admin'
 import { parseMeshSuspension } from '../config'
-import type { Node } from '../types'
+import type { Me, Node } from '../types'
 
 const nodes: Node[] = [
   { id: 1, name: 'One', online: true, metrics: null, ipv4: '192.0.2.101' },
   { id: 2, name: 'Two', online: true, metrics: null, ipv4: '192.0.2.102' },
   { id: 3, name: 'Three', online: true, metrics: null, ipv4: '192.0.2.103', ipv6: '3ffe:100:200::3' },
 ]
+
+test('admin fleet trusts explicit flags and revalidates auth on older Hubs', async (t) => {
+  let admin: boolean | undefined = true
+  let me: Me = { authenticated: true }
+  const meRequests: RequestInit[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/nodes') return Response.json({ nodes, admin })
+    assert.equal(url, '/api/me')
+    meRequests.push(init)
+    return Response.json(me)
+  })
+
+  assert.deepEqual(await adminNodes(), nodes)
+  admin = false
+  await assert.rejects(adminNodes(), /需要以管理员身份重新登录/)
+  assert.equal(meRequests.length, 0)
+  admin = undefined
+  assert.deepEqual(await adminNodes(), nodes)
+  me = { authed: false }
+  await assert.rejects(adminNodes(), /需要以管理员身份重新登录/)
+  assert.equal(meRequests.length, 2)
+  for (const request of meRequests) {
+    assert.equal(request.cache, 'no-store')
+    const headers = new Headers(request.headers)
+    assert.equal(headers.get('cache-control'), 'no-cache')
+    assert.equal(headers.get('pragma'), 'no-cache')
+  }
+})
 
 test('mesh plans recognize ID names, legacy names and matching IPs regardless of port', () => {
   const tasks: Task[] = [
@@ -273,7 +301,10 @@ const mapping = { 'Private Link': 3, 'International': 999 }
 function meshHub(t: TestContext, tasks: Task[], site: Record<string, unknown> = {}) {
   const writes: [string, any][] = []
   const history = new Map(tasks.map(({ id }) => [id, [{ timestamp: 100, value: 21 }]]))
-  const state = { site, selected: 'hello-world', rejectTask: 0, legacy: false, rejectConfig: false, rejectAssignment: false, concurrentNode: 0 }
+  const state = {
+    site, selected: 'hello-world', themesStatus: 200, rejectTask: 0, legacy: false,
+    rejectConfig: false, rejectAssignment: false, concurrentNode: 0,
+  }
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
@@ -284,11 +315,15 @@ function meshHub(t: TestContext, tasks: Task[], site: Record<string, unknown> = 
       if (body) state.site = body
       return body ? new Response(null, { status: 204 }) : Response.json(state.site)
     }
-    if (url === '/api/themes') return Response.json({ themes: [
-      { short: 'hello-world', name: 'Hello World', selected: state.selected === 'hello-world', preview: true },
-      { short: 'default', name: 'Hub Default', selected: state.selected === 'default', builtin: true },
-      { short: '../invalid' },
-    ] })
+    if (url === '/api/themes') {
+      if (state.themesStatus !== 200) return new Response(null, { status: state.themesStatus })
+      const short = state.selected.toLowerCase() === 'hello-world' ? state.selected : 'hello-world'
+      return Response.json({ themes: [
+        { short, name: 'Hello World', selected: state.selected === short, preview: true },
+        { short: 'default', name: 'Hub Default', selected: state.selected === 'default', builtin: true },
+        { short: '../invalid' },
+      ] })
+    }
     if (url === '/api/settings') {
       state.selected = body.theme
       return Response.json({ ok: true })
@@ -416,4 +451,28 @@ test('manual resume retries interrupted writes, supports the legacy Hub and acco
   assert.ok(result.skipped >= 1)
   assert.deepEqual(result.configPatch, { meshSuspendedJson: '{}' })
   assert.deepEqual(writes.at(-1), [configPath, {}])
+})
+
+test('theme-switch resume rebuilds deleted mesh tasks and clears an empty suspension snapshot', async (t) => {
+  for (const status of [200, 404, 405]) {
+    await t.test(`GET /api/themes returns ${status}`, async (t) => {
+      const snapshot = JSON.stringify({ paused: true, reason: 'theme-switch', tasks: {} })
+      const tasks: Task[] = []
+      const { state, writes } = meshHub(t, tasks, { meshSuspendedJson: snapshot })
+      state.selected = 'Hello-World'
+      state.themesStatus = status
+
+      const result = await resumeMeshTasks(nodes, 443, {}, {}, snapshot, { automatic: true })
+
+      assert.deepEqual([result.created, result.applied, result.failures], [3, 6, []])
+      assert.deepEqual(tasks.map(({ name, nodes: peers }) => [name, [...peers].sort((a, b) => a - b)]), [
+        ['[MESH] dst:1', [2, 3]],
+        ['[MESH] dst:2', [1, 3]],
+        ['[MESH] dst:3', [1, 2]],
+      ])
+      assert.deepEqual(result.configPatch, { meshSuspendedJson: '{}' })
+      assert.deepEqual(state.site, {})
+      assert.deepEqual(writes.at(-1), [configPath, {}])
+    })
+  }
 })

@@ -117,7 +117,15 @@ export type Node = {
   ipv6_pin?: string
   ipv6_auto?: string
 }
-export type Me = { authed?: boolean; site_name?: string; public_page?: boolean; history_days?: number }
+export type Me = {
+  authed?: boolean
+  admin?: boolean
+  authenticated?: boolean
+  logged_in?: boolean
+  site_name?: string
+  public_page?: boolean
+  history_days?: number
+}
 export type Ping = { task_id: Id; ts: number; latency: number | null; band?: [number, number]; loss?: number }
 export type History = {
   step?: number

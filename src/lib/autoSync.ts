@@ -1,5 +1,5 @@
 import { adminNodes, discoverNodes, nodeIps, resumeMeshTasks } from './admin'
-import { loadConfig, saveConfig } from './config'
+import { loadConfig, saveConfig, type MeshSuspension } from './config'
 import { readMeta, validCoords } from './geo'
 import { withHubLock } from './locks'
 import { normalizeAsn } from './mesh'
@@ -20,6 +20,7 @@ export type AutoSyncResult = {
   meshApplied: number
   configPatch?: Partial<Config>
   failures?: string[]
+  pausedReason?: MeshSuspension['reason']
 }
 
 const syncKey = 'hello-world:auto-sync'
@@ -78,12 +79,14 @@ export async function runAdminAutoSync(
       resumeMeshTasks(fleet, port, meta, mapping, suspendedJson, { automatic: true }),
     ])
     const failures: string[] = []
+    let pausedReason: AutoSyncResult['pausedReason']
     let configPatch = asn.status === 'fulfilled' ? asn.value.patch : undefined
     if (asn.status === 'rejected') failures.push(String(asn.reason))
     if (mesh.status === 'rejected') failures.push(String(mesh.reason))
     else {
       failures.push(...mesh.value.failures)
       if (mesh.value.configPatch) configPatch = { ...configPatch, ...mesh.value.configPatch }
+      pausedReason = mesh.value.pausedReason
     }
     return {
       asnUpdated: asn.status === 'fulfilled' ? asn.value.updated : 0,
@@ -91,6 +94,7 @@ export async function runAdminAutoSync(
       meshApplied: mesh.status === 'fulfilled' ? mesh.value.applied : 0,
       configPatch,
       ...(failures.length && { failures }),
+      ...(pausedReason && { pausedReason }),
     }
   }
 

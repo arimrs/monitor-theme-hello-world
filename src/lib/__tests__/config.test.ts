@@ -23,7 +23,7 @@ test('complete manifest follows the hub contract and declares every editable set
   assert.equal(manifest.short, 'hello-world')
   assert.equal(manifest.version, pkg.version)
   assert.equal(defaults.globeMode, 'liquid-globe')
-  assert.equal(defaults.globeAutoRotate, false)
+  assert.equal(defaults.globeAutoRotate, true)
   assert.equal(defaults.accentPreset, 'glacier')
   assert.equal(defaults.auroraPreset, 'nebula')
   assert.equal(defaults.liquidGlassEnabled, true)
@@ -49,7 +49,7 @@ test('billing is private by default and only Hub config can grant public visibil
   assert.equal(defaults.publicShowFinance, false)
   assert.equal(defaults.publicShowExpiry, false)
   const forged = {
-    showFinanceBar: false, publicShowFinance: true, publicShowExpiry: true, globeAutoRotate: true,
+    showFinanceBar: false, publicShowFinance: true, publicShowExpiry: true, globeAutoRotate: false,
     meshSuspendedJson: '{"paused":true,"reason":"manual","tasks":{"7":[1]}}',
   }
   const cache = new Map([[storageKey, JSON.stringify(forged)], ['hello-world:last-site', JSON.stringify(forged)]])
@@ -62,14 +62,14 @@ test('billing is private by default and only Hub config can grant public visibil
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   })
-  assert.deepEqual(localPrefs(), { globeAutoRotate: true })
-  assert.deepEqual(initialConfig(), { ...defaults, globeAutoRotate: true })
-  assert.deepEqual(selectConfig(forged, 'local'), { globeAutoRotate: true })
+  assert.deepEqual(localPrefs(), { globeAutoRotate: false })
+  assert.deepEqual(initialConfig(), { ...defaults, globeAutoRotate: false })
+  assert.deepEqual(selectConfig(forged, 'local'), { globeAutoRotate: false })
   assert.deepEqual(applyConfigPatch(forged, { ...forged, footerText: 'demo' }, 'local'), {
-    globeAutoRotate: true, footerText: 'demo',
+    globeAutoRotate: false, footerText: 'demo',
   })
   saveLocal(forged)
-  assert.deepEqual(JSON.parse(cache.get(storageKey)!), { globeAutoRotate: true })
+  assert.deepEqual(JSON.parse(cache.get(storageKey)!), { globeAutoRotate: false })
   const suspension = '{"paused":true,"reason":"theme-switch","tasks":{"8":[2]}}'
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     publicShowExpiry: true, showFinanceBar: false, meshSuspendedJson: suspension,

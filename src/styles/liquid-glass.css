@@ -275,6 +275,11 @@ select.control { padding-right: 28px; appearance: none; background-image: linear
 .node-picker select { width: 148px; padding-right: 4px; border: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 600; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .mesh-notice { justify-self: center; max-width: 100%; width: max-content; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; font-size: 12px; padding: 6px 12px; border-radius: 12px; }
 .mesh-notice span { max-height: 3.8em; overflow: auto; }
+.mesh-notice-action { min-height: 24px; padding: 2px 9px; font-size: 12px; border-radius: 7px; }
+@media (prefers-reduced-motion: no-preference) {
+  .spin-slow { animation: spin-slow 9s linear infinite; }
+  @keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+}
 .mesh-notice .icon-button { min-width: 24px; min-height: 24px; padding: 3px; }
 .matrix-panel .control { color: var(--secondary); border: 1px solid var(--line); border-radius: 9px; background: var(--detail); font-size: 12px; padding: 4px 7px; }
 .globe[data-view="topology"] .mesh-notice { margin-bottom: 6px; }
