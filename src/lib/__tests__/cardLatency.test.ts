@@ -42,14 +42,22 @@ test('exact task IDs win over substring collisions and unlabeled rules use the m
   ])
 })
 
-test('smart defaults keep canonical carrier order and choose the first task per carrier', () => {
-  const telecom = task('2', 'Shanghai China Telecom IPv4')
-  const mobile = task('3', '广东移动')
-  assert.deepEqual(cardLatencyRows([], [mobile, task('1', '[MESH] 电信'), telecom, task('4', '北京电信')]), [
-    { label: '电信', probe: telecom },
-    { label: '联通', probe: undefined },
-    { label: '移动', probe: mobile },
-  ])
+test('smart defaults order Shanghai Telecom, Guangdong Mobile, Beijing Unicom and Apple IPv4', () => {
+  const bjTelecom = task('4', '北京电信 IPv4')
+  const shTelecom = task('2', 'CN 上海电信 IPv4')
+  const gdMobile = task('3', 'CN 广东移动 IPv4')
+  const bjUnicom = task('5', 'CN 北京联通 IPv4')
+  const appleV6 = task('6', 'Apple IPv6')
+  const appleV4 = task('7', 'Apple Static')
+  assert.deepEqual(
+    cardLatencyRows([], [bjTelecom, bjUnicom, appleV6, gdMobile, task('1', '[MESH] 电信'), shTelecom, appleV4]),
+    [
+      { label: '电信', probe: shTelecom },
+      { label: '移动', probe: gdMobile },
+      { label: '联通', probe: bjUnicom },
+      { label: 'Apple Static', probe: appleV4 },
+    ],
+  )
 })
 
 test('public fallback preserves hub ordering, excludes marked and explicitly mapped mesh tasks', () => {
@@ -70,7 +78,7 @@ test('public fallback preserves hub ordering, excludes marked and explicitly map
   )
   assert.deepEqual(
     cardLatencyRows([], [probes[0]]).map(({ label }) => label),
-    ['电信', '联通', '移动'],
+    ['电信', '移动', '联通'],
   )
 })
 

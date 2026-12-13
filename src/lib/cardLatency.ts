@@ -1,4 +1,4 @@
-import { carrierName, carriers, probeCategory, type Category } from './backhaul'
+import { carrierName, probeCategory, type Category } from './backhaul'
 import type { Probe } from './mesh'
 import type { Ping } from './types'
 
@@ -9,6 +9,21 @@ type Rule = { label?: string; target: string }
 type NamedProbe = Pick<Probe, 'id' | 'name'>
 export type LatencyRow<T = Probe> = { label: string; probe?: T }
 export type LatencyBucket = { ts: number; rtt: number | null; loss: number }
+
+const defaultCarrierSpecs: Array<{ key: 'ct' | 'cm' | 'cu'; prefer: RegExp }> = [
+  { key: 'ct', prefer: /上海|shanghai/i },
+  { key: 'cm', prefer: /广东|guangdong/i },
+  { key: 'cu', prefer: /北京|beijing/i },
+]
+
+const isIPv6Probe = (name: string) => /ipv6|\bv6\b/i.test(name)
+
+function pickPreferredProbe<T extends NamedProbe>(candidates: T[], prefer?: RegExp): T | undefined {
+  if (!candidates.length) return undefined
+  const v4 = candidates.filter((probe) => !isIPv6Probe(probe.name))
+  const pool = v4.length ? v4 : candidates
+  return (prefer ? pool.find((probe) => prefer.test(probe.name)) : undefined) ?? pool[0]
+}
 
 export function parseCardLatencyRules(text: string): Rule[] {
   return text
@@ -37,11 +52,19 @@ export function cardLatencyRows<T extends NamedProbe>(
     })
   }
   const classified = probes.map((probe) => ({ probe, category: category(probe) }))
-  const defaults = carriers.map((key) => ({
-    label: carrierName[key],
-    probe: classified.find((row) => row.category === key)?.probe,
-  }))
   const publicProbes = classified.filter((row) => row.category !== 'mesh')
+  const defaults = defaultCarrierSpecs.map(({ key, prefer }) => ({
+    label: carrierName[key],
+    probe: pickPreferredProbe(
+      classified.filter((row) => row.category === key).map((row) => row.probe),
+      prefer,
+    ),
+  }))
+  const apple = pickPreferredProbe(
+    publicProbes.filter(({ probe }) => /apple/i.test(probe.name)).map(({ probe }) => probe),
+    /ipv4|static/i,
+  )
+  if (apple) defaults.push({ label: apple.name, probe: apple })
   return defaults.some((row) => row.probe) || !publicProbes.length
     ? defaults
     : publicProbes.slice(0, 3).map(({ probe }) => ({ label: probe.name, probe }))
