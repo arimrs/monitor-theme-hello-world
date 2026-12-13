@@ -153,3 +153,10 @@ test('global inferred corridors traverse the South Pacific, South Atlantic and I
     if (dubai) assert.equal(dubai.ixp, 'Middle East IX / DXB')
   }
 })
+
+test('reserved route dictionary keys are discarded', () => {
+  const hops = [{ city: 'Berlin', lat: 52, lng: 13 }, { city: 'London', lat: 51, lng: 0 }]
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    assert.deepEqual(parseRouteHops(JSON.stringify({ [key]: hops })), {})
+  }
+})

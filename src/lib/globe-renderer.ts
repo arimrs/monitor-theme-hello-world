@@ -123,6 +123,8 @@ export function clampGlobeLatitude(lat: number, view: Dimensions & Pick<View, 'm
 }
 
 export function zoomAtPointer(view: Camera & Dimensions & Pick<View, 'mode'>, factor: number, x: number, y: number): Camera {
+  if (view.width <= 0 || view.height <= 0 || ![factor, x, y].every(Number.isFinite))
+    return { lon: view.lon, lat: view.lat, zoom: view.zoom }
   const zoom = clampGlobeZoom(view.zoom * factor)
   const next = { zoom, lon: view.lon, lat: view.lat }
   const flat = view.mode === 'raster-flat'
@@ -165,6 +167,7 @@ export function zoomAtPointer(view: Camera & Dimensions & Pick<View, 'mode'>, fa
 
 export function dragDeltaToViewDelta(dx: number, dy: number, view: Dimensions & Pick<View, 'lat' | 'mode'>) {
   const flat = view.mode === 'raster-flat'
+  if (view.width <= 0 || view.height <= 0 || ![dx, dy].every(Number.isFinite)) return { lon: 0, lat: 0 }
   const rate = flat ? 1 / mapScale(view) : 1 / (sphereRadius(view) * rad)
   // Longitude circles shrink towards the poles. Match the local scale at the front of the sphere.
   const horizontalRate = flat ? rate : rate / Math.max(0.15, Math.cos(view.lat * rad))
@@ -597,6 +600,9 @@ function drawBeacon(
 
 export function renderGlobe(ctx: CanvasRenderingContext2D, data: GlobeData, view: View): GlobeHits {
   const { width, height, light, mode, time, motion, zoom } = view
+  if (width <= 0 || height <= 0 || zoom <= 0 || view.dpr <= 0 ||
+    ![width, height, zoom, view.lat, view.lon, view.dpr].every(Number.isFinite))
+    return { beacons: [], endpoints: [], arcs: [] }
   const flat = mode === 'raster-flat'
   const cx = width * 0.5
   const cy = height * (flat ? 0.5 : 0.49)

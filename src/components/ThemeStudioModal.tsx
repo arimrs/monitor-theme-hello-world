@@ -18,14 +18,14 @@ import {
   syncNodeFinance, ThemeSwitchError, type HubTheme,
 } from '../lib/admin'
 import { accentColors } from '../lib/accents'
-import { billingControls, fields, jsonObject, parseMeshSuspension } from '../lib/config'
+import { billingControls, fields, mediaUrl, jsonObject, parseMeshSuspension } from '../lib/config'
 import { formatGeoLocation } from '../lib/geo'
 import { cycleLabels, currency } from '../lib/finance'
 import { readMeta } from '../lib/geo'
 import { finite, flag, validPort } from '../lib/protocol'
 import type { Carrier, Config, Node, NodeMeta } from '../lib/types'
 import { asnFor } from '../lib/mesh'
-import { imagePresets, mediaUrl } from './AmbientBackdrop'
+import { imagePresets } from './AmbientBackdrop'
 import { Chip, Drawer, Glass } from './UI'
 
 const appearance = fields

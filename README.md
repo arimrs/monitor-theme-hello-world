@@ -1,6 +1,6 @@
 # Hello World · 液态玻璃地球
 
-![v2.1.2](https://img.shields.io/badge/version-v2.1.2-10b981) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
+![v2.1.3](https://img.shields.io/badge/version-v2.1.3-10b981) [Live Demo · 在线演示](https://arimrs.github.io/monitor-theme-hello-world/) · [Releases · 主题下载](https://github.com/arimrs/monitor-theme-hello-world/releases)
 
 面向 monitor-probe/monitor Hub 的探针主题。在发光地球上查看节点互联，在同一页追踪实时资源、流量、节点价值和三网回程。演示与截图均使用虚构节点和模拟遥测。
 
@@ -40,7 +40,7 @@
 https://github.com/arimrs/monitor-theme-hello-world
 ```
 
-手动安装时，从 Releases 下载 `v2.1.2` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
+手动安装时，从 Releases 下载 `v2.1.3` 的 `theme.tar.gz`，在 Hub 后台上传，或解压到实际的主题目录。默认路径示例如下。
 
 ```bash
 mkdir -p /opt/monitor/data/themes/hello-world
@@ -75,4 +75,7 @@ npm run package
 
 `dist/` 用于 Hub 打包，`dist-demo/` 可部署到静态站点。截图脚本使用本机 Chromium，可通过 `CHROMIUM_BIN` 指定浏览器路径。打包产物为 `theme.tar.gz`，附有 SHA-256 校验文件。
 
-主题代码采用 MIT 许可证。地理轮廓来自 Natural Earth，大气地球的地形来自 NASA Blue Marble Next Generation，旗帜来自 Noto Emoji。Inter、JetBrains Mono 与第三方资源许可随包提供。 [MIT](LICENSE) · [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [NASA Blue Marble](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/) · [Noto Emoji](https://github.com/googlefonts/noto-emoji)
+## 设计借鉴与致谢
+
+- **开放式悬浮点阵地球与首屏视觉布局**：首页开放式悬浮点阵地球与通透浅色玻璃卡片的视觉风格借鉴自 [Gongsc/Theme-Glassmorphism](https://github.com/Gongsc/Theme-Glassmorphism)（移植自 [sanrokamlan-prog/komari-theme-Glassmorphism](https://github.com/sanrokamlan-prog/komari-theme-Glassmorphism)）及 [shuding/cobe](https://github.com/shuding/cobe) 点阵地球美学；本项目的 Canvas 2D 斐波那契球面点阵、4K 视口原生投影与节点互测拓扑引擎均为独立实现。
+- **许可与数据源**：主题代码采用 MIT 许可证。`1:50m` 海岸线与国界线来自 Natural Earth，4K 大气地球地形与测深来自 NASA Blue Marble Next Generation 与 Natural Earth Shaded Relief，旗帜来自 Noto Emoji。Inter、JetBrains Mono 与第三方资源许可随包提供。 [MIT](LICENSE) · [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [NASA Blue Marble](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/) · [Noto Emoji](https://github.com/googlefonts/noto-emoji)

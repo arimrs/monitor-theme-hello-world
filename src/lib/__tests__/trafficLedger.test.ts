@@ -96,3 +96,13 @@ test('safe parsing and per-direction ledger merge across different periods', () 
     [0, Number.MAX_SAFE_INTEGER, 0, '2026-12', true],
   )
 })
+
+test('ledger lookup distinguishes inherited properties from real node entries', () => {
+  const node = { ...a, id: 'toString' }
+  const empty = { nodes: {} }
+  assert.equal(summarizeFleetTraffic(empty, [node], null, now).allTimeTotal, 32)
+  assert.equal(applyCalibratedTrafficToLedger(empty, node.id, { total_rx: 7 }), empty)
+  for (const id of ['__proto__', 'constructor', 'prototype']) {
+    assert.deepEqual(parseTrafficLedger({ nodes: { [id]: initial.nodes.a } }).nodes, {})
+  }
+})

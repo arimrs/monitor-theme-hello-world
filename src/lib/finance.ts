@@ -42,9 +42,13 @@ export function ratesFrom(text: string): Record<string, number> {
 }
 
 export function convert(value: number, from: string, to: string, rates: Record<string, number>) {
+  if (!finite(value)) return null
   if (from === to) return value
   if (!finite(rates[from]) || !finite(rates[to]) || rates[to] <= 0) return null
-  return (value * rates[from]) / rates[to]
+  const converted = (value * rates[from]) / rates[to]
+  if (finite(converted) && converted !== 0) return converted
+  const fallback = value * (rates[from] / rates[to])
+  return finite(fallback) ? fallback : finite(converted) ? converted : null
 }
 
 export function nodeFinance(
@@ -96,10 +100,12 @@ export function nodeFinance(
 }
 
 export type Finance = ReturnType<typeof nodeFinance>
-export function financeTotals(nodes: Node[], meta: MetaMap, rates: Record<string, number>, base: string) {
+export function financeTotals(
+  nodes: Node[], meta: MetaMap, rates: Record<string, number>, base: string, ledger?: ReadonlyMap<string, Finance>,
+) {
   return nodes.reduce(
     (acc, node) => {
-      const finance = nodeFinance(node, meta[String(node.id)], rates, base)
+      const finance = ledger?.get(String(node.id)) ?? nodeFinance(node, meta[String(node.id)], rates, base)
       acc.remaining += finance.baseRemaining ?? 0
       acc.monthly += finance.baseMonthly ?? 0
       if (finance.days !== null && finance.days >= 0 && finance.days <= 7) acc.ending++

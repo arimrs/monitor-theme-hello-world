@@ -6,8 +6,11 @@ export const validPort = (value: unknown): value is number =>
   finite(value) && Number.isInteger(value) && value >= 1 && value <= 65535
 export const amount = (value: unknown) => (finite(value) && value >= 0 ? value : 0)
 export const str = (value: unknown) => (typeof value === 'string' ? value : '')
+export const safeKey = (key: string) => !['__proto__', 'constructor', 'prototype'].includes(key)
 export const isId = (value: unknown): value is Id =>
-  finite(value) || (typeof value === 'string' && value.length > 0)
+  (typeof value === 'number' && Number.isSafeInteger(value)) ||
+  (typeof value === 'string' && value.length > 0 && value !== '.' && value !== '..' &&
+    safeKey(value) && !/[\uD800-\uDFFF]/u.test(value))
 export const DAY = 86_400_000
 
 export function dateDay(value: unknown) {
@@ -77,9 +80,18 @@ export function historyWindows(days: unknown) {
 }
 export const historyLabel = (hours: number) => (hours < 24 ? `${hours} 小时` : `${hours / 24} 天`)
 
+const metricKeys = new Set([
+  'cpu', 'cpu_max', 'mem_used', 'mem_total', 'disk_used', 'disk_total', 'swap_used', 'swap_total',
+  'net_rx', 'net_tx', 'net_rx_max', 'net_tx_max', 'tcp', 'udp', 'procs', 'uptime', 'ts', 'minutes',
+  'total_rx', 'total_tx', 'month_rx', 'month_tx',
+])
 function numericMetrics(value: unknown): Metrics | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  return Object.fromEntries(Object.entries(record(value)).filter(([, item]) => finite(item)))
+  return Object.fromEntries(Object.entries(record(value)).filter(([key, item]) => metricKeys.has(key) && finite(item)))
+}
+
+export function visitorNode({ price, currency, billing_cycle, expires_at, expires_in, ...node }: Node): Node {
+  return node
 }
 
 export function parseNodes(input: unknown): Node[] {
@@ -91,13 +103,31 @@ export function parseNodes(input: unknown): Node[] {
     const item = record(raw)
     if (!isId(item.id) || seen.has(String(item.id))) continue
     seen.add(String(item.id))
-    nodes.push({
-      ...item,
+    const node: Node = {
       id: item.id,
       name: str(item.name) || `节点 ${item.id}`,
       online: item.online === true,
       metrics: item.online === true ? numericMetrics(item.metrics) : null,
-    })
+    }
+    for (const key of ['group', 'country', 'public_remark', 'currency', 'billing_cycle', 'month_start',
+      'traffic_mode', 'cpu_name', 'arch', 'virt', 'os', 'kernel', 'agent_version', 'ipv4', 'ipv6',
+      'ip', 'ipv4_pin', 'ipv4_auto', 'ipv6_pin', 'ipv6_auto'] as const) {
+      if (typeof item[key] === 'string') node[key] = item[key]
+    }
+    for (const key of ['price', 'last_seen', 'month_rx', 'month_tx', 'month_used', 'total_rx',
+      'total_tx', 'traffic_reset_day', 'traffic_limit', 'cpu_cores'] as const) {
+      if (finite(item[key])) node[key] = item[key]
+    }
+    for (const key of ['expires_in', 'last_seen_ago'] as const) {
+      if (item[key] === null || finite(item[key])) node[key] = item[key]
+    }
+    if (item.expires_at === null || typeof item.expires_at === 'string') node.expires_at = item.expires_at
+    if (typeof item.public === 'boolean') node.public = item.public
+    if (Array.isArray(item.addresses)) node.addresses = item.addresses.map((entry) =>
+      Object.fromEntries(Object.entries(record(entry)).filter(([key, value]) =>
+        ['family', 'ip', 'address', 'source'].includes(key) && typeof value === 'string')),
+    )
+    nodes.push(node)
   }
   return nodes
 }

@@ -2,7 +2,7 @@ import manifest from '../../theme.json'
 import { fits, record, type Field } from './schema.mjs'
 import { api, requestJson, withTimeout } from './http'
 import { withHubLock } from './locks'
-import { validPort } from './protocol'
+import { safeKey, validPort } from './protocol'
 import type { Config, Scalar } from './types'
 
 export { fits }
@@ -32,15 +32,29 @@ export function writeLocal(key: string, value: unknown) {
 export const billingControls = ['showFinanceBar', 'publicShowFinance', 'publicShowExpiry'] as const
 const adminOnlyControls = [...billingControls, 'meshSuspendedJson'] as const
 const localField = (key: string) => !adminOnlyControls.some((setting) => setting === key)
+export function mediaUrl(value: string, base = location.href) {
+  if (!value.trim()) return ''
+  try {
+    const url = new URL(value, base)
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
 const fitsConfig = (field: Field, value: unknown) =>
-  fits(field, value) && (field.key !== 'meshProbePort' || validPort(value))
+  fits(field, value) &&
+  (field.key !== 'meshProbePort' || validPort(value)) &&
+  (field.key !== 'customAccentHex' || value === '' || /^#[0-9a-f]{6}$/i.test(String(value))) &&
+  (!['bgImageUrl', 'bgVideoUrl'].includes(field.key) || value === '' || !!mediaUrl(String(value), 'https://hub.invalid/'))
 
 export function selectConfig(raw: unknown, source: 'site' | 'local' = 'site'): Partial<Config> {
   const saved = record(raw)
   return Object.fromEntries(
     fields
       .filter((field) => (source === 'site' || localField(field.key)) && fitsConfig(field, saved[field.key]))
-      .map((field) => [field.key, saved[field.key]]),
+      .map((field) => [field.key, source === 'local' && field.key === 'nodeMetaJson'
+        ? publicNodeMeta(String(saved[field.key])) : saved[field.key]]),
   )
 }
 
@@ -69,7 +83,7 @@ export async function loadConfig(signal?: AbortSignal): Promise<{ site: Config; 
 
 export function applyConfigPatch(raw: unknown, values: Partial<Config>, source: 'site' | 'local' = 'site') {
   const next = { ...record(raw) }
-  delete next.__proto__
+  for (const key of Object.keys(next)) if (!safeKey(key)) delete next[key]
   if (source === 'local') for (const key of adminOnlyControls) delete next[key]
   const patch = values as Record<string, Scalar>
   for (const field of fields) {
@@ -80,12 +94,13 @@ export function applyConfigPatch(raw: unknown, values: Partial<Config>, source: 
     if (value === field.default) delete next[field.key]
     else next[field.key] = value
   }
+  if (source === 'local' && typeof next.nodeMetaJson === 'string') next.nodeMetaJson = publicNodeMeta(next.nodeMetaJson)
   return next
 }
 
 export async function saveConfig(patch: Partial<Config> | ((site: Config) => Partial<Config>)) {
   const save = async () => {
-    const raw = await api<unknown>(url)
+    const raw = await readHubSettings()
     const values = typeof patch === 'function' ? patch({ ...defaults, ...selectConfig(raw) }) : patch
     if (!Object.keys(values).length) return values
     const request = requestJson('PUT', applyConfigPatch(raw, values))
@@ -102,15 +117,44 @@ export function saveLocal(values: Partial<Config>) {
 
 export function jsonObject(value: string) {
   try {
-    return Object.fromEntries(Object.entries(record(JSON.parse(value))).filter(([key]) => key !== '__proto__'))
+    return Object.fromEntries(Object.entries(record(JSON.parse(value))).filter(([key]) => safeKey(key)))
   } catch {
     return {}
   }
 }
 
+function publicNodeMeta(value: string) {
+  return JSON.stringify(Object.fromEntries(Object.entries(jsonObject(value)).map(([id, raw]) => {
+    const data = record(raw)
+    const fields = Object.fromEntries(Object.entries(data).filter(([key, item]) =>
+      (['city', 'geoSource', 'asn', 'asnOrg'].includes(key) && typeof item === 'string') ||
+      (['lat', 'lng', 'meshPort'].includes(key) && Number.isFinite(item))))
+    const routes = Object.entries(record(data.routes)).filter(([key, item]) =>
+      ['ct', 'cm', 'cu'].includes(key) && typeof item === 'string')
+    return [id, { ...fields, ...(routes.length && { routes: Object.fromEntries(routes) }) }]
+  })))
+}
+
+export function billingVisibility(site: Config, admin: boolean) {
+  return {
+    canShowFinance: Boolean(admin || site.publicShowFinance),
+    canShowExpiry: Boolean(admin || site.publicShowExpiry),
+  }
+}
+
+export function displayConfig(site: Config, prefs: Partial<Config>, draft: Partial<Config>, admin: boolean): Config {
+  const config = { ...site, ...prefs, ...(!admin && draft) }
+  for (const key of billingControls) config[key] = site[key]
+  config.meshSuspendedJson = site.meshSuspendedJson
+  // Admin editors save entire maps. Start from Hub copies, including unedited entries.
+  if (admin) return { ...config, nodeMetaJson: site.nodeMetaJson, routeHopsJson: site.routeHopsJson, ...draft }
+  return { ...config, nodeMetaJson: publicNodeMeta(config.nodeMetaJson) }
+}
+
 export type MeshSuspension = {
   paused: boolean
   reason: 'theme-switch' | 'manual'
+  autoJoin?: number[]
   tasks: Record<string, number[]>
 }
 
@@ -120,22 +164,35 @@ export function parseMeshSuspension(value: string): MeshSuspension | undefined {
   try {
     const state = record(JSON.parse(value))
     const { paused, reason, tasks } = state
-    if (Object.hasOwn(state, '__proto__') || typeof paused !== 'boolean' ||
+    if (Object.keys(state).some((key) => !safeKey(key)) || typeof paused !== 'boolean' ||
       (reason !== 'theme-switch' && reason !== 'manual') || tasks !== record(tasks)) return
     const entries = Object.entries(tasks)
     if (entries.some(([id, ids]) => !/^[1-9]\d*$/.test(id) || !positiveId(Number(id)) ||
       !Array.isArray(ids) || !ids.every(positiveId))) return
-    return { paused, reason, tasks: Object.fromEntries(entries.map(([id, ids]) => [id, [...new Set(ids as number[])]])) }
+    const autoJoin = state.autoJoin
+    if (autoJoin !== undefined && (!Array.isArray(autoJoin) ||
+      !autoJoin.every((id) => positiveId(id) && Object.hasOwn(tasks, id)))) return
+    return {
+      paused, reason,
+      ...(Array.isArray(autoJoin) && autoJoin.length > 0 && { autoJoin: [...new Set<number>(autoJoin)] }),
+      tasks: Object.fromEntries(entries.map(([id, ids]) => [id, [...new Set(ids as number[])]])),
+    }
   } catch {
     return undefined
   }
 }
 
-export async function getSiteConfig() {
-  const saved = record(await api<unknown>(url))
+async function readHubSettings() {
+  const raw = await api<unknown>(url)
+  const saved = record(raw)
+  if (saved !== raw) throw new Error('Hub 返回的主题设置无效')
   if (Object.hasOwn(saved, 'meshSuspendedJson') && typeof saved.meshSuspendedJson !== 'string')
     throw new Error('Hub 的互测托管状态无效，请检查主题设置')
-  return { ...defaults, ...selectConfig(saved) }
+  return saved
+}
+
+export async function getSiteConfig() {
+  return { ...defaults, ...selectConfig(await readHubSettings()) }
 }
 
 export function resolveTone(mode: Config['themeMode'], prefersLight: boolean, now = Date.now()) {

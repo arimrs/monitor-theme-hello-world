@@ -145,3 +145,14 @@ test('RTT, aggregate loss and bucket loss use independent threshold boundaries',
   ])
   assert.equal(lossLabel(0), '0.0%')
 })
+
+test('fractional left edge and nonfinite telemetry preserve the valid window', () => {
+  const result = summarizeLatency([ping(0, 0), ping(6.999999999999999, 8),
+    ping(Infinity, 1), ping(NaN, 2), ping(7, NaN), ping(8, Infinity)], 0.35)
+  assert.equal(result.buckets[0]?.rtt, 0)
+  assert.equal(rttStats([1e308, 1e308]).avg, 1e308)
+  assert.equal(rttStats([1e308, 0, 1e308]).jitter, 1e308)
+  assert.equal(result.latest, 8)
+  assert.equal(result.avg, 4)
+  assert.equal(summarizeLatency([ping(0, 4), ping(7, 9)], 0.35).avg, 9)
+})

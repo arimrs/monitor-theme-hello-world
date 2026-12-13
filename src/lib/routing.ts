@@ -1,6 +1,6 @@
 import { cityNameEn, cityRules, haversineKm, nodeGeo, validCoords } from './geo'
 import { asnFor, type MeshLink } from './mesh'
-import { finite, str } from './protocol'
+import { safeKey, finite, str } from './protocol'
 import type { Geo, MetaMap, Node } from './types'
 
 export { haversineKm } from './geo'
@@ -278,7 +278,7 @@ export function parseRouteHops(raw: unknown): Record<string, CustomHopInput[]> {
     const coordinate = (value: unknown) =>
       typeof value === 'string' && value.trim() ? Number(value) : finite(value) ? value : NaN
     for (const [k, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (k === '__proto__' || !Array.isArray(value)) continue
+      if (!safeKey(k) || !Array.isArray(value)) continue
       const list: CustomHopInput[] = []
       for (const item of value) {
         if (!item || typeof item !== 'object') continue

@@ -36,10 +36,10 @@ export function backhaulFor(node: Node, { nodes, probes, mapping }: FleetData) {
     }))
     .filter((p) => p.category !== 'mesh')
 }
-export function exportSnapshot(data: FleetData) {
+export function buildSnapshot(data: FleetData) {
   const { nodes, meta, ledger, links } = data
   const directions = new Map(links.map((link) => [link.key, link]))
-  const snapshot = {
+  return {
     capturedAt: new Date().toISOString(),
     nodes: nodes.map((n) => ({
       id: n.id,
@@ -80,6 +80,9 @@ export function exportSnapshot(data: FleetData) {
       ),
     },
   }
+}
+export function exportSnapshot(data: FleetData) {
+  const snapshot = buildSnapshot(data)
   const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }))
   const a = document.createElement('a')
   a.href = url

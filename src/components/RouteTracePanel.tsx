@@ -68,7 +68,7 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
   )
 
   const [selectedKey, setSelectedKey] = useState<string>()
-  const [editing, setEditing] = useState(false)
+  const [editingKey, setEditingKey] = useState<string>()
   const [editorText, setEditorText] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -86,15 +86,18 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
   }
 
   const { trace, link } = active
+  const editing = editingKey === link.key
   const tone =
     trace.status === 'direct' ? 'green' : trace.status === 'cable' ? 'cyan' : trace.status === 'detour' ? 'amber' : 'red'
   const hopKey = serializeHopKey(trace.from.id, trace.to.id)
   const legacyHopKey = `${trace.from.id}-${trace.to.id}`
 
   const openEditor = () => {
+    // Live measurements can reorder peers or temporarily remove the edited route.
+    setSelectedKey(link.key)
+    setEditingKey(link.key)
     setEditorText(formatHopsForEditor(trace.hops))
     setNotice('')
-    setEditing(true)
   }
 
   const saveCustom = async () => {
@@ -111,7 +114,7 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
       delete current[legacyHopKey]
       current[hopKey] = parsed
       await onSaveHops(JSON.stringify(current, null, 2))
-      setEditing(false)
+      setEditingKey(undefined)
       setNotice('已保存实测城市跳点')
     } catch (err) {
       setNotice((err as Error).message || '保存失败')
@@ -128,7 +131,7 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
       delete current[hopKey]
       delete current[legacyHopKey]
       await onSaveHops(JSON.stringify(current, null, 2))
-      setEditing(false)
+      setEditingKey(undefined)
       setNotice('已恢复自动时延推演')
     } catch (err) {
       setNotice((err as Error).message || '清除失败')
@@ -149,11 +152,12 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
             <button
               key={item.key}
               role="tab"
+              disabled={saving}
               aria-selected={isCurrent}
               className={`route-peer-pill ${isCurrent ? 'active' : ''}`}
               onClick={() => {
                 setSelectedKey(item.key)
-                setEditing(false)
+                setEditingKey(undefined)
                 setNotice('')
               }}
             >
@@ -184,7 +188,7 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
             </Chip>
           </div>
           {onSaveHops && (
-            <button className="control route-edit-btn" onClick={() => (editing ? setEditing(false) : openEditor())}>
+            <button className="control route-edit-btn" disabled={saving} onClick={() => (editing ? setEditingKey(undefined) : openEditor())}>
               <Edit3 size={13} /> {editing ? '取消编辑' : '录入实测跳点'}
             </button>
           )}
@@ -225,7 +229,7 @@ export function RouteTracePanel({ node, links, routes, routeHopsJson, onSaveHops
       {editing ? (
         <div className="route-editor">
           <p>每行一跳：`城市, 国家码, 纬度, 经度, 累计延迟ms, IXP/机房(可选), ASN(可选)`</p>
-          <textarea rows={6} value={editorText} onChange={(e) => setEditorText(e.target.value)} />
+          <textarea rows={6} disabled={saving} value={editorText} onChange={(e) => setEditorText(e.target.value)} />
           <div className="route-editor-actions">
             <button className="primary" disabled={saving} onClick={() => void saveCustom()}>
               <Save size={14} /> 保存跳点

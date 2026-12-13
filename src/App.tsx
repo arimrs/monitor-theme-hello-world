@@ -41,6 +41,8 @@ import {
   parseMeshSuspension,
   resolveTone,
   saveConfig,
+  billingVisibility,
+  displayConfig,
   saveLocal,
   selectConfig,
 } from './lib/config'
@@ -49,7 +51,7 @@ import { readPageRoute, siteBase } from './lib/routes'
 import { asnFor, buildFleetTopology, buildMeshPairs, meshStats, meanLatency, useMeshData } from './lib/mesh'
 import { financeTotals, nodeFinance, ratesFrom } from './lib/finance'
 import { formatGeoLocation, readMeta } from './lib/geo'
-import { amount, byGroup, groups, str, UNGROUPED, type Group } from './lib/protocol'
+import { amount, byGroup, groups, str, visitorNode, UNGROUPED, type Group } from './lib/protocol'
 import { buildRouteMap } from './lib/routing'
 import type { Config, Id, Node, ThemeMode } from './lib/types'
 import { AmbientBackdrop } from './components/AmbientBackdrop'
@@ -312,7 +314,8 @@ export function App() {
     () =>
       admin
         ? raw.nodes
-        : raw.nodes.map((node) => {
+        : raw.nodes.map((rawNode) => {
+            const node = visitorNode(rawNode)
             if (!Object.hasOwn(preview, node.id)) return node
             const patch = preview[String(node.id)]
             if (!patch) return node
@@ -389,19 +392,11 @@ export function App() {
     [monitor.initial, siteChange],
   )
   const config = useMemo(
-    () => ({
-      ...siteConfig, ...prefs, ...draft,
-      ...(!admin && {
-        showFinanceBar: siteConfig.showFinanceBar,
-        publicShowFinance: siteConfig.publicShowFinance,
-        publicShowExpiry: siteConfig.publicShowExpiry,
-      }),
-    }),
+    () => displayConfig(siteConfig, prefs, draft, admin),
     [siteConfig, prefs, draft, admin],
   )
-  const canShowFinance = admin || siteConfig.publicShowFinance
-  const canShowExpiry = admin || siteConfig.publicShowExpiry
-  const billingVisibility = { canShowFinance, canShowExpiry }
+  const visibility = billingVisibility(siteConfig, admin)
+  const { canShowFinance, canShowExpiry } = visibility
   const availableSorts = sortOptions.filter(([key]) =>
     key === 'value' ? canShowFinance : key === 'expiry' ? canShowExpiry : true,
   )
@@ -570,19 +565,23 @@ export function App() {
           })),
         groupSelection,
       )
+  // Remaining value needs the dates even when only prices are public.
+  // Keep the calculation inputs separate from visitor nodes and local drafts.
+  const billingNodes = canShowFinance || canShowExpiry ? raw.nodes : nodes
+  const billingMeta = admin ? meta : canShowFinance || canShowExpiry ? syncMeta : meta
   const ledger = useMemo(
     () =>
       new Map(
-        nodes.map((node) => [
+        billingNodes.map((node) => [
           String(node.id),
-          nodeFinance(node, meta[String(node.id)], rates, config.baseCurrency),
+          nodeFinance(node, billingMeta[String(node.id)], rates, config.baseCurrency),
         ]),
       ),
-    [nodes, meta, rates, config.baseCurrency],
+    [billingNodes, billingMeta, rates, config.baseCurrency],
   )
   const mapping = useMemo(() => jsonObject(config.meshProbeMappingJson), [config.meshProbeMappingJson])
   const cardRules = useMemo(() => parseCardLatencyRules(config.cardLatencyRulesText), [config.cardLatencyRulesText])
-  const fleetData = { nodes, meta, ledger, probes, links, mapping, ...billingVisibility }
+  const fleetData = { nodes, meta, ledger, probes, links, mapping, ...visibility }
   const visible = grouped.filter((node) => {
     const item = meta[String(node.id)]
     const peer = asnFor(node, item)
@@ -770,7 +769,7 @@ export function App() {
     meta,
     finance: ledger.get(String(node.id))!,
     location: locations.get(String(node.id)),
-    ...billingVisibility,
+    ...visibility,
     config,
     probes,
     links,
@@ -852,7 +851,7 @@ export function App() {
                 nodes={grouped}
                 traffic={summarizeFleetTraffic(displayLedger, scopedTrafficNodes, groupSelection)}
                 stats={meshStats(buildMeshPairs(scopedLinks), grouped.length)}
-                finance={financeTotals(grouped, meta, rates, config.baseCurrency)}
+                finance={financeTotals(grouped, meta, rates, config.baseCurrency, ledger)}
                 base={config.baseCurrency}
                 canShowFinance={config.showFinanceBar && canShowFinance}
                 canShowExpiry={config.showFinanceBar && canShowExpiry}
@@ -973,14 +972,14 @@ export function App() {
               {!visible.length ? (
                 <EmptyNodes loaded={monitor.loaded} filtered={Boolean(query || groupSelection !== null)} />
               ) : config.defaultViewMode === 'table' ? (
-                <NodeTable nodes={visible} meta={meta} locations={locations} finance={ledger} probes={probes} onOpen={openNodeRecord} {...billingVisibility} />
+                <NodeTable nodes={visible} meta={meta} locations={locations} finance={ledger} probes={probes} onOpen={openNodeRecord} {...visibility} />
               ) : (
                 <div className="node-grid" data-density={config.cardDensity}>
                   {visible.map((node) => {
                     const id = String(node.id)
                     return (
                       <NodeCard
-                        {...billingVisibility}
+                        {...visibility}
                         location={locations.get(id)}
                         key={id}
                         node={node}

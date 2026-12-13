@@ -217,6 +217,9 @@ export function shadedEarthViewport(
   dpr: number,
   interactive = false,
 ): EarthPatch | null {
+  if (![lon, lat, cx, cy, radius, viewWidth, viewHeight, dpr].every(Number.isFinite) ||
+    radius <= 0 || viewWidth <= 0 || viewHeight <= 0 || dpr <= 0 ||
+    cx + radius <= 0 || cy + radius <= 0 || cx - radius >= viewWidth || cy - radius >= viewHeight) return null
   const diameter = radius * 2
   const fitsViewport =
     cx - radius >= -2 && cy - radius >= -2 && cx + radius <= viewWidth + 2 && cy + radius <= viewHeight + 2

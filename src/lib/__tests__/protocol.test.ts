@@ -14,6 +14,7 @@ import {
   lastSeenAgo,
   parseHistory,
   parseNodes,
+  visitorNode,
   pingSeries,
   UNGROUPED,
 } from '../protocol'
@@ -154,4 +155,17 @@ test('HTTP errors preserve hub text and contain proxy HTML', async (t) => {
   t.mock.restoreAll()
   t.mock.method(globalThis, 'fetch', async () => new Response('<html>proxy response</html>', { status: 200 }))
   await assert.rejects(api('/api/nodes'), { message: '监控服务返回了无法读取的数据' })
+})
+
+test('public node data contains typed display fields and only recognized metrics', () => {
+  const nodes = parseNodes({ nodes: [
+    { id: 'a', name: 'Alpha', online: true, os: { price: 42 }, cpu_name: {}, cpu_cores: [], expires_in: 3,
+      price: 42, currency: 'USD', billing_cycle: 'monthly', expires_at: '2027-01-01',
+      metrics: { price: 42, cpu: 2 }, addresses: [{ address: '::1', ip: {} }] },
+    ...['__proto__', 'constructor', 'prototype', '.', '..', '\ud800', Number.MAX_SAFE_INTEGER + 1].map(id => ({ id })),
+  ] })
+  assert.equal(nodes.length, 1)
+  assert.equal(nodes[0].price, 42)
+  assert.deepEqual(visitorNode(nodes[0]), { id: 'a', name: 'Alpha', online: true,
+    metrics: { cpu: 2 }, addresses: [{ address: '::1' }] })
 })

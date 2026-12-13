@@ -73,25 +73,25 @@ export function cardLatencyRows<T extends NamedProbe>(
 export function rttStats(values: Array<number | null>) {
   let min: number | null = null
   let max: number | null = null
-  let sum = 0
+  let avg = 0
   let count = 0
-  let variation = 0
+  let jitter = 0
   let pairs = 0
   let previous: number | null = null
   for (const value of values) {
     if (value !== null) {
       min = min === null ? value : Math.min(min, value)
       max = max === null ? value : Math.max(max, value)
-      sum += value
       count++
+      avg += (value - avg) / count
       if (previous !== null) {
-        variation += Math.abs(value - previous)
         pairs++
+        jitter += (Math.abs(value - previous) - jitter) / pairs
       }
     }
     previous = value
   }
-  return { min, max, avg: count ? sum / count : null, jitter: pairs ? variation / pairs : null }
+  return { min, max, avg: count ? avg : null, jitter: pairs ? jitter : null }
 }
 
 const pointLoss = (point: Ping) => point.loss ?? (point.latency === null ? 100 : 0)
@@ -102,19 +102,24 @@ function inferStep(points: Ping[]) {
   const gaps = points
     .slice(1)
     .map((point, i) => point.ts - points[i].ts)
-    .filter((gap) => gap > 0)
+    .filter((gap) => Number.isFinite(gap) && gap > 0)
     .sort((a, b) => a - b)
   return gaps[Math.floor((gaps.length - 1) / 2)] ?? 60
 }
 
 export function summarizeLatency(points: Ping[] = [], step?: number) {
-  const sorted = [...points].sort((a, b) => a.ts - b.ts)
+  const sorted = points.filter((p) => Number.isFinite(p.ts) &&
+    (p.latency === null || (Number.isFinite(p.latency) && p.latency >= 0))).sort((a, b) => a.ts - b.ts)
   const width = step && Number.isFinite(step) && step > 0 ? step : inferStep(sorted)
   const end = sorted.at(-1)?.ts ?? 0
   const groups = Array.from({ length: stripLength }, () => [] as Ping[])
-  const recent = sorted.filter((point) => end - point.ts < stripLength * width)
-  for (const point of recent) {
-    groups[stripLength - 1 - Math.floor((end - point.ts) / width)].push(point)
+  const recent: Ping[] = []
+  for (const point of sorted) {
+    const gap = end - point.ts
+    if (gap >= stripLength * width) continue
+    const offset = Math.min(stripLength - 1, Math.floor(gap / width))
+    groups[stripLength - 1 - offset].push(point)
+    recent.push(point)
   }
   const buckets = groups.map((group): LatencyBucket | undefined => {
     const latest = group.at(-1)

@@ -497,11 +497,16 @@ async function suspendMeshTasksUnlocked(nodes: Node[], mapping: Record<string, u
     toUnassign = tasks.filter((task) =>
       !deleteIds.has(task.id) && (managed.has(task) || Object.hasOwn(snapshot, task.id)) &&
       (task.nodes.length > 0 || task.auto_join))
-    for (const task of toDelete) delete snapshot[task.id]
+    const autoJoin = new Set(previous?.autoJoin)
+    for (const task of toDelete) {
+      autoJoin.delete(task.id)
+      delete snapshot[task.id]
+    }
     for (const task of toUnassign) {
+      if (task.auto_join) autoJoin.add(task.id)
       snapshot[task.id] = [...new Set([...(snapshot[task.id] ?? []), ...task.nodes])]
     }
-    snapshotJson = JSON.stringify({ paused: true, reason, tasks: snapshot } satisfies MeshSuspension)
+    snapshotJson = JSON.stringify({ paused: true, reason, tasks: snapshot, ...(autoJoin.size && { autoJoin: [...autoJoin] }) } satisfies MeshSuspension)
     for (const id of Object.keys(snapshot)) savedIds.add(Number(id))
     return snapshotJson === site.meshSuspendedJson ? {} : { meshSuspendedJson: snapshotJson }
   })
@@ -561,6 +566,8 @@ const emptyMeshResult = (pausedReason?: MeshSuspension['reason']): MeshResult =>
 async function resumeMeshTasksUnlocked(
   nodes: Node[], port: number, meta: MetaMap, mapping: Record<string, unknown>, snapshot: MeshSuspension,
 ) {
+  if (!fleetIds(nodes).length && Object.keys(snapshot.tasks).length)
+    throw new Error('未获取到节点，已保留互测恢复记录，请稍后重试')
   const savedAssignments = Object.entries(snapshot.tasks)
   const tasks = savedAssignments.length ? await getTasks() : []
   const byId = new Map(tasks.map((task) => [String(task.id), task]))
@@ -586,6 +593,14 @@ async function resumeMeshTasksUnlocked(
   }
   const restored = await applyMeshAssignments(additions, assigned)
   if (restored.failures.length) return { ...emptyMeshResult(), ...restored, skipped }
+  if (snapshot.autoJoin?.length) {
+    const restore = new Set(snapshot.autoJoin)
+    for (const task of await getTasks()) {
+      if (restore.has(task.id) && !task.auto_join) {
+        await api('/api/ping-tasks', requestJson('POST', { ...task, auto_join: true, base: task.nodes }))
+      }
+    }
+  }
   const provisioned = await provisionMeshUnlocked(nodes, port, meta, { mapping }, true)
   const cleared = provisioned.failures.length ? undefined : await saveConfig({ meshSuspendedJson: '{}' })
   const configPatch = cleared ? { ...provisioned.configPatch, ...cleared } : provisioned.configPatch

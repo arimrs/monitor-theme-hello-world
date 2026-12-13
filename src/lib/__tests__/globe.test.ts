@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { shadedEarthViewport } from '../earth-relief'
 import { clearSpace, dotBox, placeLabel, waypointCandidates, type LabelBox } from '../globe-labels'
 import {
   clampGlobeLatitude, clampGlobeZoom, dragDeltaToViewDelta, hitArc, hitGlobe, renderGlobe,
@@ -300,4 +301,17 @@ test('a transit tag can move farther out when co-located POPs block the nearest 
   assert.equal(placeLabel({ width: 88, height: 16 }, candidates.slice(0, 4), safe, [...markers]), undefined)
   const box = placeLabel({ width: 88, height: 16 }, candidates, safe, [...markers])
   assert.ok(box && clearSpace(box, markers))
+})
+
+test('collapsed canvases and invalid relief geometry do no drawing and preserve the camera', () => {
+  const camera = { lon: 12, lat: 20, zoom: 2 }
+  const view = { ...camera, width: 0, height: 200, mode: 'raster-flat' as const }
+  assert.deepEqual(zoomAtPointer(view, 1.2, 0, 20), camera)
+  assert.deepEqual(dragDeltaToViewDelta(0, 4, view), { lon: 0, lat: 0 })
+  const hits = renderGlobe({} as CanvasRenderingContext2D, {} as Parameters<typeof renderGlobe>[1], view as View)
+  assert.deepEqual(hits, { beacons: [], endpoints: [], arcs: [] })
+  for (const [lon, cx, radius, width, dpr] of [[NaN, 1, 5, 20, 1], [0, 1, 0, 20, 1],
+    [0, 1, 5, 0, 1], [0, 1, 5, 20, Infinity], [0, -40, 5, 20, 1]]) {
+    assert.equal(shadedEarthViewport({} as ImageData, lon, 0, cx, 1, radius, width, 20, dpr, true), null)
+  }
 })

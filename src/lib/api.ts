@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { cacheSiteMode, initialConfig, loadConfig } from './config'
 import { api, HttpError, withTimeout } from './http'
 import { parseHistory, parseNodes } from './protocol'
@@ -62,6 +62,18 @@ export function useVisible() {
   return visible
 }
 
+// A received frame or lifecycle change invalidates every older HTTP snapshot.
+export function snapshotOrder() {
+  let revision = 0
+  return {
+    invalidate: () => { revision++ },
+    ticket: () => {
+      const current = ++revision
+      return () => current === revision
+    },
+  }
+}
+
 export function useMonitor() {
   const [nodes, setNodes] = useState<Node[]>([])
   const [nodesAdmin, setNodesAdmin] = useState<boolean | undefined>()
@@ -69,8 +81,11 @@ export function useMonitor() {
     setNodes(parseNodes(payload))
     setNodesAdmin(parseNodesAdmin(payload))
   }, [])
+  const order = useMemo(snapshotOrder, [])
   const refreshNodes = async () => {
-    updateNodes(await api<unknown>('/api/nodes'))
+    const current = order.ticket()
+    const payload = await api<unknown>('/api/nodes')
+    if (current()) updateNodes(payload)
   }
   const [me, setMe] = useState<Me>({})
   const [loaded, setLoaded] = useState(false)
@@ -80,7 +95,6 @@ export function useMonitor() {
   const [meError, setMeError] = useState('')
 
   useEffect(() => {
-    let generation = 0
     let socket: WebSocket | undefined
     let request: AbortController | undefined
     let bootstrap: AbortController | undefined
@@ -94,7 +108,7 @@ export function useMonitor() {
     let watchdog: ReturnType<typeof setTimeout> | undefined
 
     const stop = () => {
-      generation += 1
+      order.invalidate()
       live = false
       clearInterval(poll)
       clearTimeout(retry)
@@ -120,14 +134,14 @@ export function useMonitor() {
       if (request || document.hidden) return
       const current = new AbortController()
       request = current
-      const version = generation
+      const latest = order.ticket()
       const timeout = setTimeout(() => current.abort('timeout'), 15_000)
       try {
         const payload = await api<unknown>('/api/nodes', { signal: current.signal })
-        if (generation === version && !current.signal.aborted && !document.hidden) setSnapshot(payload)
+        if (latest() && !current.signal.aborted && !document.hidden) setSnapshot(payload)
       } catch (cause) {
         if (
-          generation === version &&
+          latest() &&
           !live &&
           !document.hidden &&
           (!current.signal.aborted || current.signal.reason === 'timeout')
@@ -187,6 +201,7 @@ export function useMonitor() {
             const payload: unknown = JSON.parse(await frameText(event.data))
             if (socket !== current || current.readyState !== WebSocket.OPEN || document.hidden) return
             setSnapshot(payload)
+            order.invalidate()
             live = true
             arm()
             if (poll) {
@@ -264,7 +279,7 @@ export function useMonitor() {
       window.removeEventListener('pageshow', onPageShow)
       stop()
     }
-  }, [updateNodes])
+  }, [order, updateNodes])
 
   const admin = nodesAdmin === true || isMeAdmin(me)
   return { nodes, refreshNodes, me, admin, loaded, initial, connection, error: error || meError }

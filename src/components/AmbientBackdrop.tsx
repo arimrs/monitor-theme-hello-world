@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { mediaUrl } from '../lib/config'
 import { siteBase } from '../lib/routes'
 import type { Config } from '../lib/types'
 
@@ -7,16 +8,6 @@ export const imagePresets = [
   { name: '冰川折光', url: siteBase + 'backgrounds/glacier.webp' },
   { name: '深海极光', url: siteBase + 'backgrounds/emerald.webp' },
 ]
-
-export function mediaUrl(value: string) {
-  if (!value.trim()) return ''
-  try {
-    const url = new URL(value, location.href)
-    return ['https:', 'http:'].includes(url.protocol) ? url.href : ''
-  } catch {
-    return ''
-  }
-}
 
 export function AmbientBackdrop({ config }: { config: Config }) {
   const video = useRef<HTMLVideoElement>(null)

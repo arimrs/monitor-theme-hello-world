@@ -476,3 +476,24 @@ test('theme-switch resume rebuilds deleted mesh tasks and clears an empty suspen
     })
   }
 })
+
+test('mapped task retains auto-join after repeated suspension and resume', async (t) => {
+  const custom = task(12, 'Private Link', [1], { auto_join: true })
+  meshHub(t, [custom])
+  await suspendMeshTasks(nodes, mapping, 'manual')
+  const again = await suspendMeshTasks(nodes, mapping, 'manual')
+  assert.equal(custom.auto_join, false)
+  const snapshot = again.configPatch.meshSuspendedJson
+  assert.deepEqual(parseMeshSuspension(snapshot)?.autoJoin, [12])
+  const result = await resumeMeshTasks(nodes, 443, {}, mapping, snapshot)
+  assert.deepEqual(result.failures, [])
+  assert.equal(custom.auto_join, true)
+  assert.ok(custom.nodes.includes(1))
+})
+
+test('an empty fleet cannot consume a saved assignment snapshot', async (t) => {
+  const snapshot = JSON.stringify({ paused: true, reason: 'theme-switch', tasks: { 12: [1] }, autoJoin: [12] })
+  const { writes } = meshHub(t, [task(12, 'Private Link', [])], { meshSuspendedJson: snapshot })
+  await assert.rejects(resumeMeshTasks([], 443, {}, mapping, snapshot, { automatic: true }), /已保留/)
+  assert.deepEqual(writes, [])
+})

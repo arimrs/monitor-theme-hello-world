@@ -1,4 +1,4 @@
-import { str, UNGROUPED, type Group } from './protocol'
+import { safeKey, str, UNGROUPED, type Group } from './protocol'
 import type { Id, Node } from './types'
 import type { TrafficPatch } from './traffic'
 
@@ -36,7 +36,7 @@ export function parseTrafficLedger(raw: unknown): TrafficLedger {
     const v = typeof raw === 'string' ? JSON.parse(raw) : raw
     if (!object(v)) return { nodes: {} }
     const entries = Object.entries(object(v.nodes) ? v.nodes : {}).flatMap(([id, e]) =>
-      object(e)
+      safeKey(id) && object(e)
         ? [
             [
               id,
@@ -155,8 +155,8 @@ export function applyCalibratedTrafficToLedger(
   nodeId: Id,
   patch: TrafficPatch,
 ): TrafficLedger {
+  if (!Object.hasOwn(ledger.nodes, nodeId)) return ledger
   const prev = ledger.nodes[nodeId]
-  if (!prev) return ledger
   const entry = { ...prev, updatedAt: Date.now() }
   for (const [src, dst] of [
     ['month_rx', 'monthRx'],
@@ -182,7 +182,7 @@ export function summarizeFleetTraffic(
     retiredMonthBytes = 0
   const ids = new Set(scopedLiveNodes.map((n) => String(n.id)))
   for (const n of scopedLiveNodes) {
-    const e = ledger.nodes[n.id] ?? liveEntry(n, now)
+    const e = Object.hasOwn(ledger.nodes, n.id) ? ledger.nodes[n.id] : liveEntry(n, now)
     totalRx += e.totalRx
     totalTx += e.totalTx
     monthRx += e.monthRx

@@ -5,6 +5,10 @@ import pkg from '../../../package.json'
 import {
   applyConfigPatch,
   defaults,
+  billingVisibility,
+  displayConfig,
+  jsonObject,
+  mediaUrl,
   fields,
   initialConfig,
   loadConfig,
@@ -183,4 +187,70 @@ test('tone follows OS and UTC+8 daylight boundaries', () => {
   assert.equal(resolveTone('beijing', false, Date.UTC(2026, 0, 1, 22, 59)), 'dark')
   assert.equal(resolveTone('beijing', false, Date.UTC(2026, 0, 1, 23)), 'light')
   assert.equal(resolveTone('beijing', true, Date.UTC(2026, 0, 1, 11)), 'dark')
+})
+
+test('only Hub grants control guest billing independently of local settings and drafts', () => {
+  for (const publicShowFinance of [false, true]) for (const publicShowExpiry of [false, true]) {
+    const site = { ...defaults, publicShowFinance, publicShowExpiry }
+    const forged = { publicShowFinance: !publicShowFinance, publicShowExpiry: !publicShowExpiry,
+      showFinanceBar: !site.showFinanceBar }
+    const guest = displayConfig(site, forged, forged, false)
+    assert.equal(guest.showFinanceBar, site.showFinanceBar)
+    assert.deepEqual(billingVisibility(guest, false), { canShowFinance: publicShowFinance, canShowExpiry: publicShowExpiry })
+    assert.deepEqual(billingVisibility(site, true), { canShowFinance: true, canShowExpiry: true })
+    assert.deepEqual(displayConfig(site, forged, {}, true), site)
+    assert.deepEqual(displayConfig(site, {}, forged, true), { ...site, ...forged })
+  }
+})
+
+test('visitor drafts and persisted metadata omit billing even with public flags enabled', () => {
+  const privateMeta = { price: 42, renewDate: '2026-03-01', expireDate: '2027-03-01',
+    billingCycle: 'yearly', currency: 'USD', city: 'Berlin', routes: { ct: 'route' } }
+  const site = { ...defaults, publicShowFinance: true, publicShowExpiry: true,
+    nodeMetaJson: JSON.stringify({ 1: privateMeta }) }
+  for (const [prefs, draft] of [[{}, {}], [site, {}], [{}, site]]) {
+    const visitor = displayConfig(site, prefs, draft, false)
+    assert.equal(visitor.publicShowFinance && visitor.publicShowExpiry, true)
+    assert.deepEqual(JSON.parse(visitor.nodeMetaJson), { 1: { city: 'Berlin', routes: { ct: 'route' } } })
+    assert.equal(applyConfigPatch(site, {}, 'local').nodeMetaJson, visitor.nodeMetaJson)
+    assert.equal(selectConfig(site, 'local').nodeMetaJson, visitor.nodeMetaJson)
+  }
+  const local = selectConfig({ ...site, routeHopsJson: '{"1->2":[]}' }, 'local')
+  const editor = displayConfig(site, local, {}, true)
+  assert.equal(editor.nodeMetaJson, site.nodeMetaJson)
+  assert.equal(editor.routeHopsJson, site.routeHopsJson)
+  assert.equal(displayConfig(site, local, { nodeMetaJson: '{}' }, true).nodeMetaJson, '{}')
+})
+
+test('media schemes and CSS colors are validated while display text stays literal', () => {
+  for (const url of ['javascript:void(0)', 'vbscript:msgbox(0)', 'data:text/plain,x']) {
+    assert.equal(mediaUrl(url, 'https://hub.invalid/'), '')
+    assert.deepEqual(selectConfig({ bgImageUrl: url, bgVideoUrl: url }), {})
+    assert.throws(() => applyConfigPatch({}, { bgVideoUrl: url }))
+  }
+  assert.equal(mediaUrl('bg/a.jpg', 'https://hub.invalid/theme/'), 'https://hub.invalid/theme/bg/a.jpg')
+  assert.deepEqual(selectConfig({ customAccentHex: '#abcdef; color: red', alertTitle: '<example>' }),
+    { alertTitle: '<example>' })
+})
+
+test('reserved keys are excluded from config dictionaries and suspension snapshots', () => {
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    const raw = JSON.stringify({ [key]: {}, future: 4 })
+    assert.deepEqual(jsonObject(raw), { future: 4 })
+    assert.deepEqual(applyConfigPatch(JSON.parse(raw), {}), { future: 4 })
+    assert.equal(parseMeshSuspension(JSON.stringify({ paused: true, reason: 'manual', tasks: {}, [key]: {} })), undefined)
+  }
+})
+
+test('malformed Hub settings cannot trigger a replacement write', async (t) => {
+  let writes = 0
+  let response: unknown
+  t.mock.method(globalThis, 'fetch', async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') writes++
+    return Response.json(response)
+  })
+  for (response of [null, [], false, { meshSuspendedJson: 1 }]) {
+    await assert.rejects(saveConfig({ footerText: 'demo' }))
+  }
+  assert.equal(writes, 0)
 })

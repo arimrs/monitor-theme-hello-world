@@ -1,3 +1,8 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { CompareDrawer } from '../../components/CompareDrawer'
+import { buildSnapshot } from '../../components/FleetTools'
+import { parseNodes } from '../protocol'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { convert, currency, expiryLabel, financeTotals, nodeFinance, ratesFrom } from '../finance'
@@ -96,4 +101,30 @@ test('currency displays zh-CN currency conventions and tolerates legacy codes', 
     new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(7.5),
   )
   assert.equal(currency(7.5, 'legacy'), 'legacy 7.50')
+})
+
+test('FX conversion handles intermediate overflow and unrepresentable totals', () => {
+  assert.equal(convert(1e308, 'A', 'B', { A: 2, B: 2 }), 1e308)
+  assert.equal(convert(1e308, 'A', 'B', { A: 2, B: 1 }), null)
+  assert.equal(convert(Infinity, 'A', 'A', {}), null)
+})
+
+test('visitor comparison and snapshot suppress billing from a populated finance ledger', () => {
+  const nodes = parseNodes({ nodes: [1, 2].map(id => ({
+    id, online: true, price: 789123, expires_at: '2099-12-17', billing_cycle: 'monthly',
+    metrics: { price: 789123, cpu: 7 }, cpu_name: { price: 789123 },
+  })) })
+  const data = { nodes, ledger: new Map(nodes.map(n => [String(n.id), nodeFinance(n, {}, {}, 'CNY')])),
+    probes: new Map(), links: [], meta: {}, mapping: {}, canShowFinance: false, canShowExpiry: false }
+  const snapshot = JSON.stringify(buildSnapshot(data))
+  const html = renderToStaticMarkup(createElement(CompareDrawer, { data, ids: ['1', '2'], close() {}, toggle() {} }))
+  assert.doesNotMatch(snapshot, /finance|789123|2099-12-17/)
+  assert.doesNotMatch(html, /789,?123|2099-12-17/)
+  const prices = JSON.stringify(buildSnapshot({ ...data, canShowFinance: true }))
+  const dates = JSON.stringify(buildSnapshot({ ...data, canShowExpiry: true }))
+  assert.match(prices, /789123/)
+  assert.doesNotMatch(prices, /2099-12-17|"expire"|"renew"/)
+  assert.match(dates, /2099-12-17/)
+  assert.doesNotMatch(dates, /789123|monthly/)
+  assert.equal(financeTotals([{ ...nodes[0], price: undefined }], {}, {}, 'CNY', data.ledger).monthly, 789123)
 })
